@@ -1,6 +1,10 @@
 /* ==========================================================================
-   Chimera Local AI Workspace — Design System
-   Palette sampled directly from the Chimera brand reference:
+   File:    ui/chimera_workspace_theme.css
+   Project: Chimera Local AI Workspace
+   Purpose: Brand design tokens, responsive layout grid, component styles,
+            and micro-interaction animations for chimera_workspace_view.html.
+
+   Color palette sampled directly from the Chimera brand reference:
    - Accent Orange:  #FF4A03 / CTA gradient #FF6C2A -> #FF500A
    - Soft Peach:     #FFF3ED / border #FFD6C4
    - Ink:            #17191C / secondary #5C626A / muted #8A9099

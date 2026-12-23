@@ -1,3 +1,10 @@
+<!--
+  File:    ui/assets/chimera_brand_mark.svg
+  Project: Chimera Local AI Workspace
+  Purpose: Scalable 6-fold rotational iris emblem matching the Chimera brand identity.
+           Uses three parallel bars per spoke clipped to a circular aperture with a
+           warm orange-to-tangerine linear gradient (#FF4A03 -> #FF6524 -> #FF9A66).
+-->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none" role="img" aria-label="Chimera logo">
   <defs>
     <clipPath id="chimera-circle">
