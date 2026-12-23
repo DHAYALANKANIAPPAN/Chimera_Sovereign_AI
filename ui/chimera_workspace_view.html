@@ -12,7 +12,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chimera — Local AI Workspace</title>
-  <meta name="description" content="Private, local-first Chimera AI Workspace for Dhaya & Vijay." />
+  <meta name="description" content="Private, local-first Chimera AI Workspace for your engineering team." />
   <link rel="icon" type="image/svg+xml" href="assets/chimera_brand_mark.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -94,14 +94,10 @@
         <div class="history-scroll" id="historyList"></div>
 
         <div class="sidebar-footer">
-          <div class="profile-switch" role="group" aria-label="Active developer">
-            <button class="profile-btn active" data-dev="Dhaya" type="button">Dhaya</button>
-            <button class="profile-btn" data-dev="Vijay" type="button">Vijay</button>
-          </div>
           <div class="hw-card">
             <div class="hw-card-top">
               <span>Local Baseline</span>
-              <span class="hw-badge" id="sidebarModelBadge">7B Q4</span>
+              <span class="hw-badge" id="sidebarModelBadge">3B Q4</span>
             </div>
             <div class="hw-card-meta">16 GB RAM · 4-Core CPU · Localhost</div>
           </div>
@@ -131,7 +127,7 @@
               </h1>
 
               <p class="hero-subtitle">
-                A private, local-first AI workspace for Dhaya &amp; Vijay — crafted to connect seamlessly to Ollama when you’re ready. Explore the interface in preview mode today.
+                A private, local-first AI workspace for your team — crafted to connect seamlessly to Ollama when you’re ready. Explore the interface in preview mode today.
               </p>
 
               <div class="hero-actions">
@@ -269,7 +265,7 @@
                 <div>
                   <div class="page-eyebrow">Reference &amp; Collaboration</div>
                   <h2 class="page-title">Team Setup &amp; API Guide</h2>
-                  <p class="page-desc">Shared reference for Dhaya &amp; Vijay when wiring local Ollama inference and syncing models conflict-free.</p>
+                  <p class="page-desc">Shared reference for the team when wiring local Ollama inference and syncing models conflict-free.</p>
                 </div>
                 <button class="btn-primary" id="docsBackBtn" type="button">Back to Workspace →</button>
               </div>
@@ -316,12 +312,12 @@
                 </div>
 
                 <div class="docs-card full">
-                  <h3>Conflict-Free Team Rules (Dhaya &amp; Vijay)</h3>
-                  <p>Keep both laptops aligned without merge conflicts or accidental RAM freezes.</p>
+                  <h3>Conflict-Free Team Rules</h3>
+                  <p>Keep every developer machine aligned without merge conflicts or accidental RAM freezes.</p>
                   <ul class="rule-list">
                     <li class="rule-item"><span class="rule-dot"></span><span><strong>Hardware baseline:</strong> Only commit models to <code>models.txt</code> that run safely on 16 GB RAM, CPU-only laptops (max <code>7b/8b</code> Q4).</span></li>
                     <li class="rule-item"><span class="rule-dot"></span><span><strong>Personal overrides:</strong> Keep larger or experimental models in gitignored <code>models.local.txt</code> and personal UI overrides in browser localStorage.</span></li>
-                    <li class="rule-item"><span class="rule-dot"></span><span><strong>Branching:</strong> Always run <code>git pull --rebase origin main</code> first and work on <code>dhaya/&lt;task&gt;</code> or <code>vijay/&lt;task&gt;</code> branches.</span></li>
+                    <li class="rule-item"><span class="rule-dot"></span><span><strong>Branching:</strong> Always run <code>git pull --rebase origin main</code> first and work on clean feature branches (<code>feature/&lt;task&gt;</code>).</span></li>
                     <li class="rule-item"><span class="rule-dot"></span><span><strong>Safe localhost:</strong> Run Ollama with <code>OLLAMA_HOST=127.0.0.1:11434</code>, <code>OLLAMA_NUM_PARALLEL=1</code>, and <code>OLLAMA_MAX_LOADED_MODELS=1</code>.</span></li>
                   </ul>
                 </div>

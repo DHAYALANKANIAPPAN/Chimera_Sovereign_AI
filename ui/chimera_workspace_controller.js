@@ -23,7 +23,6 @@
   const CHIMERA_STORAGE_KEYS = Object.freeze({
     settings: 'chimera_ui_settings_v1',
     chats: 'chimera_ui_chats_v1',
-    developer: 'chimera_ui_developer_v1',
   });
 
   /** Shared logo path reused across sidebar, chat avatars, and hero elements. */
@@ -175,7 +174,7 @@
 
   /* ------------------------------------------------------------------------
      3. ChimeraSettingsContainer
-     Holds validated user settings and active developer identity in localStorage.
+     Holds validated user settings in browser localStorage.
      ------------------------------------------------------------------------ */
   class ChimeraSettingsContainer {
     constructor() {
@@ -195,19 +194,6 @@
           ),
         })
       );
-
-      /** @type {string} Active teammate profile ('Dhaya' or 'Vijay'). */
-      this.developer = this._loadDeveloper();
-    }
-
-    /** Reads the saved developer profile and enforces allowed values. */
-    _loadDeveloper() {
-      try {
-        const stored = localStorage.getItem(CHIMERA_STORAGE_KEYS.developer);
-        return stored === 'Vijay' ? 'Vijay' : 'Dhaya';
-      } catch {
-        return 'Dhaya';
-      }
     }
 
     /**
@@ -244,19 +230,6 @@
     reset() {
       this.current = { ...CHIMERA_DEFAULT_SETTINGS };
       ChimeraEndpointValidator.writeStorageJson(CHIMERA_STORAGE_KEYS.settings, this.current);
-    }
-
-    /**
-     * Switches the active developer tag stored in browser localStorage.
-     * @param {string} name - Developer name ('Dhaya' or 'Vijay').
-     */
-    setDeveloper(name) {
-      this.developer = name === 'Vijay' ? 'Vijay' : 'Dhaya';
-      try {
-        localStorage.setItem(CHIMERA_STORAGE_KEYS.developer, this.developer);
-      } catch {
-        // Ignore storage write errors gracefully.
-      }
     }
   }
 
@@ -301,7 +274,7 @@
                 '#### Core Rules',
                 '- **Append-only `models.txt`:** One model tag per line with `#` comments and LF endings.',
                 '- **Personal overrides:** Keep larger or test models inside gitignored `models.local.txt`.',
-                '- **Branch per change:** Pull with rebase, then work on `dhaya/<task>` or `vijay/<task>`.',
+                '- **Branch per change:** Pull with rebase, then work on `feature/<task>`.',
                 '',
                 '```bash',
                 '# One-time hook setup per clone',
@@ -309,7 +282,7 @@
                 '',
                 '# Always sync before editing',
                 'git pull --rebase origin main',
-                'git checkout -b dhaya/add-model',
+                'git checkout -b feature/add-model',
                 '```',
                 '',
                 '*Note: Preview response — connect your local Ollama server in Settings when ready.*',
@@ -513,7 +486,7 @@
     /**
      * Produces a formatted markdown preview reply matching the user prompt topic.
      * @param {string} prompt - User message text.
-     * @param {object} context - Active developer name and selected model tag.
+     * @param {object} context - Active selected model tag.
      * @returns {string} Markdown preview reply.
      */
     reckon(prompt, context) {
@@ -582,7 +555,7 @@
 
       if (lower.includes('git') || lower.includes('workflow') || lower.includes('conflict') || lower.includes('models.txt')) {
         return [
-          'To keep **Dhaya** and **Vijay** completely conflict-free:',
+          'To keep the team completely conflict-free:',
           '',
           '- **Shared baseline:** `models.txt` is append-only and sized for the lowest-spec laptop.',
           '- **Personal models:** Store larger or test tags inside gitignored `models.local.txt`.',
@@ -598,7 +571,7 @@
 
       const snippet = prompt.slice(0, 140) + (prompt.length > 140 ? '…' : '');
       return [
-        `Got it, **${context.developer}**. Here is how this looks inside the Chimera preview workspace for **${context.model}**:`,
+        `Got it. Here is how this looks inside the Chimera preview workspace for **${context.model}**:`,
         '',
         `- **Prompt received:** ${snippet}`,
         '- **Mode:** UI Preview *(Ollama connection is deferred until you toggle Live Mode in Settings)*',
@@ -689,7 +662,6 @@
         sidebarNewChatBtn: document.getElementById('sidebarNewChatBtn'),
         searchInput: document.getElementById('searchInput'),
         historyList: document.getElementById('historyList'),
-        profileBtns: document.querySelectorAll('.profile-btn'),
         sidebarModelBadge: document.getElementById('sidebarModelBadge'),
 
         viewWorkspace: document.getElementById('view-workspace'),
@@ -733,8 +705,8 @@
       };
     }
 
-    /** Updates topbar mode pill, active model chip, and developer toggle state. */
-    renderStatus(settings, developer) {
+    /** Updates topbar mode pill, active model chip, and sidebar size badge. */
+    renderStatus(settings) {
       const isLive = settings.mode === 'live';
       this.el.statusPillBtn.classList.toggle('is-live', isLive);
       this.el.statusText.textContent = isLive ? 'Live API Ready' : 'Preview Mode';
@@ -743,10 +715,6 @@
         ? 'Live Ollama endpoint · Enter to send'
         : 'Preview response · Enter to send';
       this.el.sidebarModelBadge.textContent = this.modelProvider.getSizeBadge(settings.model);
-
-      this.el.profileBtns.forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.dev === developer);
-      });
     }
 
     /** Renders grouped conversation history in the sidebar. */
@@ -963,7 +931,7 @@
 
     /** Refreshes status bar, history list, active messages, model grid, and send button. */
     _renderAll() {
-      this.view.renderStatus(this.settingsContainer.current, this.settingsContainer.developer);
+      this.view.renderStatus(this.settingsContainer.current);
       this.view.renderHistory(this.chatHandler.search(this.searchQuery), this.chatHandler.activeChatId);
       this.view.renderMessages(this.chatHandler.getActiveChat(), this.settingsContainer.current.model);
       this.view.renderModelsGrid(this.settingsContainer.current);
@@ -1047,7 +1015,6 @@
     /** Streams a simulated markdown response word-by-word for smooth preview UX. */
     _runPreviewStream(chat, assistantMsg, prompt) {
       const fullText = this.previewReckoner.reckon(prompt, {
-        developer: this.settingsContainer.developer,
         model: this.settingsContainer.current.model,
       });
       const words = fullText.split(/(\s+)/);
@@ -1158,14 +1125,6 @@
 
       el.starterCards.forEach((card) => {
         card.addEventListener('click', () => this.sendMessage(card.dataset.prompt || ''));
-      });
-
-      el.profileBtns.forEach((btn) => {
-        btn.addEventListener('click', () => {
-          this.settingsContainer.setDeveloper(btn.dataset.dev);
-          this.view.renderStatus(this.settingsContainer.current, this.settingsContainer.developer);
-          this.view.showToast(`Switched profile to ${this.settingsContainer.developer}`);
-        });
       });
 
       el.searchInput.addEventListener('input', (e) => {

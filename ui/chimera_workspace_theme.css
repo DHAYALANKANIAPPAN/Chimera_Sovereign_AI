@@ -553,32 +553,6 @@ a:focus-visible {
   gap: 10px;
 }
 
-.profile-switch {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 3px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-
-.profile-btn {
-  padding: 6px 8px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  transition: all 150ms var(--ease);
-}
-
-.profile-btn.active {
-  background: var(--brand-tint);
-  color: var(--brand);
-}
-
 .hw-card {
   padding: 10px 12px;
   border-radius: var(--radius-md);
