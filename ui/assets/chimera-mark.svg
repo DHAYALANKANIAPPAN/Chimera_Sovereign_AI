@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none" role="img" aria-label="Chimera logo">
+  <defs>
+    <clipPath id="chimera-circle">
+      <circle cx="50" cy="50" r="46.5"/>
+    </clipPath>
+    <linearGradient id="spoke-grad" x1="0" y1="50" x2="0" y2="4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF4A03"/>
+      <stop offset="55%" stop-color="#FF6524"/>
+      <stop offset="100%" stop-color="#FF9A66"/>
+    </linearGradient>
+    <g id="chimera-spoke">
+      <polygon points="37.40,0.00 43.00,0.00 43.00,49.65 37.40,46.42" fill="url(#spoke-grad)"/><polygon points="28.00,0.00 33.60,0.00 33.60,44.23 28.00,40.99" fill="url(#spoke-grad)"/><polygon points="18.60,0.00 24.20,0.00 24.20,38.80 18.60,35.57" fill="url(#spoke-grad)"/>
+    </g>
+  </defs>
+  <g clip-path="url(#chimera-circle)">
+    <use href="#chimera-spoke" transform="rotate(0 50 50)"/>
+    <use href="#chimera-spoke" transform="rotate(60 50 50)"/>
+    <use href="#chimera-spoke" transform="rotate(120 50 50)"/>
+    <use href="#chimera-spoke" transform="rotate(180 50 50)"/>
+    <use href="#chimera-spoke" transform="rotate(240 50 50)"/>
+    <use href="#chimera-spoke" transform="rotate(300 50 50)"/>
+  </g>
+</svg>
