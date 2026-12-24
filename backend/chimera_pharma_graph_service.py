@@ -33,6 +33,8 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, TypedDict
@@ -1148,4 +1150,370 @@ class ChimeraPharmaGraphCoordinator:
 
         lines.append(f"\n*Chained via `{model_chain}` in {total_ms / 1000:.1f}s ({use_case_label}).*")
         return "\n".join(lines)
+
+    # ── Dynamic Drag-and-Drop Parallel DAG Validator & Executor ──────────────
+    @staticmethod
+    def validate_custom_graph(graph: dict[str, Any]) -> dict[str, Any]:
+        """Validate custom node/edge graph for DAG acyclicity and build parallel waves."""
+        nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
+        edges = graph.get("edges") if isinstance(graph.get("edges"), list) else []
+        if not nodes:
+            return {"valid": False, "errors": ["Canvas has no nodes."], "warnings": [], "waves": []}
+
+        node_map: dict[str, dict[str, Any]] = {}
+        for n in nodes:
+            nid = str(n.get("id") or "").strip()
+            if nid:
+                node_map[nid] = n
+
+        errors: list[str] = []
+        warnings: list[str] = []
+        in_degree: dict[str, int] = {nid: 0 for nid in node_map}
+        adj: dict[str, list[str]] = {nid: [] for nid in node_map}
+        valid_edges: list[tuple[str, str]] = []
+
+        for e in edges:
+            src = str(e.get("source") or "").strip()
+            tgt = str(e.get("target") or "").strip()
+            if src not in node_map or tgt not in node_map:
+                warnings.append(f"Ignored edge with missing endpoint ({src} → {tgt}).")
+                continue
+            if src == tgt:
+                errors.append(f"Self-loop not allowed on node '{node_map[src].get('label', src)}'.")
+                continue
+            adj[src].append(tgt)
+            in_degree[tgt] += 1
+            valid_edges.append((src, tgt))
+
+        # Kahn's topological wave grouping (nodes inside the same wave execute in parallel).
+        current = deque([nid for nid, deg in in_degree.items() if deg == 0])
+        waves: list[list[str]] = []
+        visited = 0
+        while current:
+            wave_nodes = list(current)
+            current.clear()
+            waves.append(wave_nodes)
+            visited += len(wave_nodes)
+            for nid in wave_nodes:
+                for nxt in adj[nid]:
+                    in_degree[nxt] -= 1
+                    if in_degree[nxt] == 0:
+                        current.append(nxt)
+
+        if visited != len(node_map):
+            errors.append("Cycle detected — graph must be a Directed Acyclic Graph (DAG).")
+
+        types_present = {str(n.get("type") or "") for n in node_map.values()}
+        if "input" not in types_present and "rag" not in types_present:
+            warnings.append("Add an Input node so user messages explicitly enter the flow.")
+        if "agent" not in types_present:
+            warnings.append("No Agent / LLM node found — output will pass raw upstream data.")
+        if "output" not in types_present:
+            warnings.append("No Output node found — the last completed node will be returned.")
+
+        return {
+            "valid": len(errors) == 0,
+            "errors": errors,
+            "warnings": warnings,
+            "node_count": len(node_map),
+            "edge_count": len(valid_edges),
+            "waves": waves,
+        }
+
+    def _invoke_agent_freeform(
+        self,
+        *,
+        model_name: str,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float,
+        max_tokens: int,
+        callbacks: list[Any],
+    ) -> tuple[str, int]:
+        """Call a local Ollama model through LangChain ChatOllama returning readable prose."""
+        if not HAS_LANGCHAIN or ChatOllama is None or SystemMessage is None or HumanMessage is None:
+            raise RuntimeError("LangChain packages are not installed. Run: .venv/bin/pip install -r requirements.txt")
+
+        kwargs: dict[str, Any] = {
+            "model": model_name,
+            "base_url": self.ollama_host,
+            "temperature": max(0.0, min(1.5, float(temperature))),
+            "keep_alive": "5m",
+            "num_predict": max(64, min(1024, int(max_tokens))),
+        }
+        low_model = model_name.lower()
+        if "qwen3" in low_model or "deepseek-r1" in low_model:
+            kwargs["reasoning"] = False
+
+        llm = ChatOllama(**kwargs)
+        config = {"callbacks": callbacks} if callbacks else None
+        started = time.perf_counter()
+        try:
+            response = llm.invoke(
+                [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)],
+                config=config,
+            )
+        except TypeError:
+            kwargs.pop("reasoning", None)
+            llm = ChatOllama(**kwargs)
+            response = llm.invoke(
+                [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)],
+                config=config,
+            )
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        raw_content = getattr(response, "content", "")
+        if isinstance(raw_content, list):
+            raw_content = "".join(str(p) for p in raw_content)
+        return _strip_reasoning_tags(str(raw_content)), latency_ms
+
+    def run_custom_graph_stream(
+        self,
+        *,
+        graph: dict[str, Any],
+        raw_input: str,
+        emit: Callable[[str, dict[str, Any]], None],
+    ) -> dict[str, Any]:
+        """Execute any user-built DAG flow in parallel topological waves with full trace spans."""
+        validation = self.validate_custom_graph(graph)
+        if not validation["valid"]:
+            raise ValueError("; ".join(validation["errors"]))
+
+        text = raw_input.strip()
+        nodes_list = graph.get("nodes") or []
+        edges_list = graph.get("edges") or []
+        node_map = {str(n["id"]): n for n in nodes_list if n.get("id")}
+        parents: dict[str, list[str]] = {nid: [] for nid in node_map}
+        for e in edges_list:
+            src, tgt = str(e.get("source") or ""), str(e.get("target") or "")
+            if src in node_map and tgt in node_map and src != tgt:
+                parents[tgt].append(src)
+
+        flow_name = str(graph.get("name") or "Custom Agent Flow")
+        trace_id = f"tr_{uuid.uuid4().hex[:12]}"
+        callbacks, lf_active = self._build_langfuse_callbacks(trace_id, "custom_dag")
+        total_started = time.perf_counter()
+
+        agent_models = [
+            str((n.get("config") or {}).get("model") or "llama3.2:3b")
+            for n in nodes_list
+            if n.get("type") == "agent"
+        ]
+        models_label = " ∥ ".join(dict.fromkeys(agent_models)) if agent_models else "deterministic"
+
+        emit("graph_start", {
+            "trace_id": trace_id,
+            "flow_name": flow_name,
+            "waves": validation["waves"],
+            "models_chain": models_label,
+        })
+
+        node_outputs: dict[str, dict[str, Any]] = {}
+        all_citations: list[dict[str, Any]] = []
+        spans: list[dict[str, Any]] = []
+        rule_flags: list[str] = []
+        break_stop_status = "PASS"
+        detected_case = self.rules.detect_use_case(text)
+        final_answer = ""
+
+        def _exec_node(nid: str, wave_idx: int) -> dict[str, Any]:
+            node = node_map[nid]
+            ntype = str(node.get("type") or "input")
+            label = str(node.get("label") or ntype.title())
+            cfg = node.get("config") or {}
+            start_offset_ms = int((time.perf_counter() - total_started) * 1000)
+            t0 = time.perf_counter()
+
+            # Collect outputs from all connected upstream parents.
+            upstream = {pid: node_outputs[pid] for pid in parents[nid] if pid in node_outputs}
+            upstream_texts: list[str] = []
+            upstream_prompts: list[str] = []
+            upstream_cites: list[dict[str, Any]] = []
+            for u in upstream.values():
+                if u.get("text"):
+                    upstream_texts.append(str(u["text"]))
+                if u.get("system_prompt"):
+                    upstream_prompts.append(str(u["system_prompt"]))
+                if u.get("citations"):
+                    upstream_cites.extend(u["citations"])
+
+            model_used = ntype
+            status = "ok"
+            result_obj: dict[str, Any] = {}
+
+            emit("node_start", {"node_id": nid, "node_type": ntype, "label": label, "wave": wave_idx, "model": str(cfg.get("model") or ntype)})
+
+            if ntype == "input":
+                model_used = "input"
+                result_obj = {"text": text}
+            elif ntype == "system_prompt":
+                model_used = "prompt"
+                result_obj = {"system_prompt": str(cfg.get("system_prompt") or "Respond concisely, accurately, and cite evidence.")}
+            elif ntype == "rag":
+                model_used = DEFAULT_EMBED_MODEL
+                top_k = max(1, min(10, int(cfg.get("top_k") or 4)))
+                query_text = upstream_texts[0] if upstream_texts else text
+                res = self.reader.retrieve(query_text, top_k=top_k)
+                cites = res.get("citations") or []
+                status = "ok" if cites else "warn"
+                result_obj = {
+                    "method": res.get("method"),
+                    "note": res.get("note"),
+                    "hits": len(cites),
+                    "citations": cites,
+                }
+            elif ntype == "router":
+                model_used = "router"
+                route_case = self.rules.detect_use_case(" ".join(upstream_texts) or text)
+                result_obj = {
+                    "route": route_case,
+                    "label": USE_CASE_MAP.get(route_case, {}).get("title", route_case),
+                    "text": " ".join(upstream_texts) or text,
+                }
+            elif ntype == "agent":
+                model_used = str(cfg.get("model") or "llama3.2:3b")
+                temp = float(cfg.get("temperature") if cfg.get("temperature") is not None else 0.2)
+                max_tok = int(cfg.get("max_tokens") or 384)
+                sys_parts = upstream_prompts + [str(cfg.get("system_prompt") or "You are a helpful pharmaceutical AI analyst. Be accurate, clear, and concise.")]
+                sys_prompt = "\n\n".join(p for p in sys_parts if p.strip())
+
+                user_parts = [f"User request:\n{text}"]
+                if upstream_texts:
+                    joined = "\n\n".join(t for t in upstream_texts if t.strip() and t.strip() != text)
+                    if joined:
+                        user_parts.append(f"Upstream context:\n{joined[:2400]}")
+                if upstream_cites:
+                    cite_lines = [
+                        f"- {c.get('nct_id', 'N/A')} | {c.get('sponsor', '')} | {c.get('phase', '')} | {c.get('condition', '')} | {str(c.get('title', ''))[:100]}"
+                        for c in upstream_cites[:6]
+                    ]
+                    user_parts.append("Retrieved local clinical trials:\n" + "\n".join(cite_lines))
+
+                reply, _ = self._invoke_agent_freeform(
+                    model_name=model_used,
+                    system_prompt=sys_prompt,
+                    user_prompt="\n\n".join(user_parts),
+                    temperature=temp,
+                    max_tokens=max_tok,
+                    callbacks=callbacks,
+                )
+                result_obj = {
+                    "text": reply,
+                    "model": model_used,
+                    "citations": upstream_cites,
+                }
+            elif ntype == "guardrail":
+                model_used = "break-stop"
+                mode = str(cfg.get("mode") or "auto").lower()
+                combined_text = " ".join([text, *upstream_texts])
+                uc_id = self.rules.detect_use_case(combined_text) if mode in ("", "auto") else mode
+                if uc_id not in USE_CASE_MAP:
+                    uc_id = "mir_routing"
+                rres = self.rules.evaluate(uc_id, combined_text, {})
+                status = "bad" if rres.break_stop_status == "HARD_BLOCK" else "warn" if rres.break_stop_status == "ESCALATE" else "ok"
+                result_obj = {
+                    "use_case_id": uc_id,
+                    "break_stop_status": rres.break_stop_status,
+                    "rule_flags": rres.rule_flags,
+                    "deterministic_fields": rres.deterministic_fields,
+                    "text": "\n\n".join(t for t in upstream_texts if t.strip() and t.strip() != text) or text,
+                    "citations": upstream_cites,
+                }
+            else:  # output
+                model_used = "output"
+                best_text = next((str(u["text"]) for u in reversed(list(upstream.values())) if u.get("text")), text)
+                result_obj = {
+                    "text": best_text,
+                    "citations": upstream_cites,
+                }
+
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+            span = {
+                "node": nid,
+                "node_id": nid,
+                "node_type": ntype,
+                "label": label,
+                "model": model_used,
+                "wave": wave_idx,
+                "start_offset_ms": start_offset_ms,
+                "latency_ms": latency_ms,
+                "status": status,
+                "input_summary": f"{len(upstream)} upstream edge(s)" if upstream else f"Query ({len(text)} chars)",
+                "output": result_obj,
+            }
+            emit("node_done", span)
+            return {"nid": nid, "result": result_obj, "span": span}
+
+        # Execute each topological wave concurrently in parallel threads!
+        for wave_idx, wave_nodes in enumerate(validation["waves"]):
+            if len(wave_nodes) == 1:
+                out = _exec_node(wave_nodes[0], wave_idx)
+                node_outputs[out["nid"]] = out["result"]
+                spans.append(out["span"])
+            else:
+                with ThreadPoolExecutor(max_workers=min(6, len(wave_nodes))) as pool:
+                    futures = [pool.submit(_exec_node, nid, wave_idx) for nid in wave_nodes]
+                    for fut in as_completed(futures):
+                        out = fut.result()
+                        node_outputs[out["nid"]] = out["result"]
+                        spans.append(out["span"])
+
+            # Collect aggregate metadata after each wave.
+            for nid in wave_nodes:
+                res = node_outputs.get(nid) or {}
+                ntype = str(node_map[nid].get("type") or "")
+                if ntype == "rag" and res.get("citations"):
+                    all_citations.extend(res["citations"])
+                elif ntype == "guardrail":
+                    rule_flags.extend(res.get("rule_flags") or [])
+                    detected_case = str(res.get("use_case_id") or detected_case)
+                    gstat = str(res.get("break_stop_status") or "PASS")
+                    if gstat == "HARD_BLOCK":
+                        break_stop_status = "HARD_BLOCK"
+                    elif gstat == "ESCALATE" and break_stop_status != "HARD_BLOCK":
+                        break_stop_status = "ESCALATE"
+                elif ntype == "output" and res.get("text"):
+                    final_answer = str(res["text"])
+
+        if not final_answer:
+            for sp in reversed(spans):
+                if sp.get("output", {}).get("text"):
+                    final_answer = str(sp["output"]["text"])
+                    break
+
+        # Deduplicate citations by NCT ID.
+        dedup_cites: list[dict[str, Any]] = []
+        seen_nct: set[str] = set()
+        for c in all_citations:
+            key = str(c.get("nct_id") or c.get("title") or "")
+            if key and key not in seen_nct:
+                seen_nct.add(key)
+                dedup_cites.append(c)
+
+        total_ms = int((time.perf_counter() - total_started) * 1000)
+        golden_summary = {
+            "flow_name": flow_name,
+            "use_case": detected_case,
+            "break_stop_status": break_stop_status,
+            "rule_flags": sorted(set(rule_flags)),
+            "waves_executed": len(validation["waves"]),
+            "nodes_executed": len(spans),
+            "answer": final_answer,
+            "evidence_citations": [c.get("nct_id", "N/A") for c in dedup_cites[:6]],
+        }
+        return {
+            "trace_id": trace_id,
+            "use_case_id": detected_case,
+            "use_case_label": flow_name,
+            "input_preview": text[:240],
+            "break_stop_status": break_stop_status,
+            "models_chain": models_label,
+            "langfuse_exported": lf_active,
+            "total_latency_ms": total_ms,
+            "golden_output": golden_summary,
+            "spans": sorted(spans, key=lambda s: (s.get("wave", 0), s.get("start_offset_ms", 0))),
+            "citations": dedup_cites[:6],
+            "rule_flags": sorted(set(rule_flags)),
+            "answer_text": final_answer,
+        }
+
 

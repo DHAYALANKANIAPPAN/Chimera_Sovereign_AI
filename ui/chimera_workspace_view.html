@@ -13,7 +13,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chimera Sovereign AI</title>
   <link rel="icon" type="image/svg+xml" href="assets/chimera_brand_mark.svg" />
-  <link rel="stylesheet" href="chimera_workspace_theme.css?v=22" />
+  <link rel="stylesheet" href="chimera_workspace_theme.css?v=24" />
 </head>
 <body>
   <div class="shell">
@@ -25,12 +25,6 @@
         <div style="display:flex;align-items:center;gap:10px;">
           <div class="brand-logo-wrap">
             <img class="brand-logo" src="assets/chimera_brand_mark.svg" alt="Chimera logo" />
-            <svg class="santa-cap" viewBox="0 0 64 46" fill="none" aria-hidden="true">
-              <path d="M12 31C16 14 27 5 42 7C49 8 54 12 57 18C52 16 46 16 42 20C38 24 39 29 41 31H12Z" fill="#DC2626"/>
-              <path d="M18 26C22 15 30 9 41 10" stroke="#EF4444" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
-              <rect x="8" y="28" width="38" height="10" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
-              <circle cx="57" cy="20" r="5.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
-            </svg>
           </div>
           <div>
             <div class="brand-name">CHIMERA</div>
@@ -38,16 +32,6 @@
           </div>
         </div>
         <div class="brand-actions">
-          <button class="snow-toggle-btn" id="snowToggleBtn" type="button" aria-label="Toggle winter snow" aria-pressed="false" title="Toggle winter snow">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="12" y1="2" x2="12" y2="22"/>
-              <line x1="2" y1="12" x2="22" y2="12"/>
-              <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
-              <line x1="19.07" y1="4.93" x2="4.93" y2="19.07"/>
-              <polyline points="9 5 12 8 15 5"/>
-              <polyline points="9 19 12 16 15 19"/>
-            </svg>
-          </button>
           <button class="icon-btn sidebar-close-btn" id="sidebarCloseBtn" type="button" aria-label="Close sidebar" title="Close sidebar">×</button>
         </div>
       </div>
@@ -215,7 +199,7 @@
           </div>
         </section>
 
-        <!-- 2. AI WORKSPACE VIEW (Collapsible left chat drawer + Claude-style centered chat + snow cap + attach + segmented model switcher + voice) -->
+        <!-- 2. AI WORKSPACE VIEW (Collapsible left chat drawer + centered chat + attach + Chain Mode + model switcher + voice) -->
         <section class="view workspace-view claude-font hidden" id="view-workspace">
           <div class="ws-layout" id="wsLayout">
             <!-- Nested left chat drawer immediately right of main sidebar -->
@@ -254,11 +238,6 @@
                 </div>
 
                 <form class="ws-composer-card" id="wsComposerForm">
-                  <!-- Soft realistic white snow drift perched on top of composer when Snow is ON -->
-                  <svg class="composer-snow-cap" viewBox="0 0 600 18" preserveAspectRatio="none" aria-hidden="true">
-                    <path d="M0 16 C28 5, 62 3, 98 9 C132 14, 168 4, 210 6 C250 8, 286 15, 330 8 C374 2, 412 10, 452 7 C498 3, 548 6, 600 15 L600 18 L0 18 Z" fill="#FFFFFF"/>
-                    <path d="M0 16 C28 5, 62 3, 98 9 C132 14, 168 4, 210 6 C250 8, 286 15, 330 8 C374 2, 412 10, 452 7 C498 3, 548 6, 600 15" stroke="rgba(148,163,184,0.42)" stroke-width="1.3" fill="none"/>
-                  </svg>
 
                   <div class="ws-file-chips hidden" id="wsFileChips"></div>
                   <textarea
@@ -655,162 +634,132 @@
           </div>
         </section>
 
-        <!-- 8. PHARMA GRAPH VIEW (Visual LangGraph Flow + Transparent Break-Stop + Live RAG) -->
+        <!-- 8. PHARMA GRAPH / AGENT BUILDER (Drag-and-Drop Parallel DAG + Live Trace Observability) -->
         <section class="view hidden" id="view-pharma">
-          <div class="pharma-topbar-strip">
-            <div class="pharma-status-pills" id="pharmaStatusPills">
-              <span class="pharma-meta-dot">Checking local stack…</span>
-            </div>
-            <div class="pharma-status-actions">
-              <span class="pharma-dataset-label" id="pharmaDatasetNote">Checking dataset…</span>
-              <button class="btn-secondary btn-sm" id="pharmaIngestBtn" type="button" title="Re-index CSV files from data/pharma/">Re-index CSV</button>
-            </div>
-          </div>
-
-          <!-- Visual Left-to-Right LangGraph Pipeline Diagram -->
-          <div class="card pharma-graph-card">
-            <div class="pharma-graph-flow" id="pharmaGraphFlow">
-              <button class="pharma-graph-node" type="button" data-node="retrieve_evidence">
-                <div class="pharma-gn-top">
-                  <span class="pharma-step-dot"></span>
-                  <span class="pharma-gn-step">STEP 1</span>
-                </div>
-                <div class="pharma-gn-title">Evidence (RAG)</div>
-                <div class="pharma-gn-sub" id="pharmaGnMeta1">nomic-embed-text</div>
-              </button>
-
-              <div class="pharma-graph-edge" data-edge="1" aria-hidden="true">
-                <span class="pharma-edge-line"></span>
-                <span class="pharma-edge-arrow">›</span>
+          <div class="ab-shell">
+            <!-- Top Builder Toolbar -->
+            <div class="ab-toolbar">
+              <div class="ab-toolbar-left">
+                <span class="ab-live-pill" id="abLivePill"><span class="ab-live-dot"></span>Live</span>
+                <input class="ab-flow-name" id="abFlowName" type="text" value="Pharma RAG Agent" aria-label="Flow name" />
+                <span class="ab-counts" id="abCounts">0 nodes, 0 connections</span>
               </div>
-
-              <button class="pharma-graph-node" type="button" data-node="extract_facts">
-                <div class="pharma-gn-top">
-                  <span class="pharma-step-dot"></span>
-                  <span class="pharma-gn-step">STEP 2</span>
-                </div>
-                <div class="pharma-gn-title">Extract Facts</div>
-                <div class="pharma-gn-sub" id="pharmaGnMeta2">Model A</div>
-              </button>
-
-              <div class="pharma-graph-edge" data-edge="2" aria-hidden="true">
-                <span class="pharma-edge-line"></span>
-                <span class="pharma-edge-arrow">›</span>
-              </div>
-
-              <button class="pharma-graph-node" type="button" data-node="evaluate_rules_and_verify">
-                <div class="pharma-gn-top">
-                  <span class="pharma-step-dot"></span>
-                  <span class="pharma-gn-step">STEP 3</span>
-                </div>
-                <div class="pharma-gn-title">Rules &amp; Verify</div>
-                <div class="pharma-gn-sub" id="pharmaGnMeta3">Model B + Gate</div>
-              </button>
-
-              <div class="pharma-graph-edge" data-edge="3" aria-hidden="true">
-                <span class="pharma-edge-line"></span>
-                <span class="pharma-edge-arrow">›</span>
-              </div>
-
-              <button class="pharma-graph-node" type="button" data-node="guard_schema_and_finalize">
-                <div class="pharma-gn-top">
-                  <span class="pharma-step-dot"></span>
-                  <span class="pharma-gn-step">STEP 4</span>
-                </div>
-                <div class="pharma-gn-title">Final Decision</div>
-                <div class="pharma-gn-sub" id="pharmaGnMeta4">Model C + Guard</div>
-              </button>
-            </div>
-            <div class="pharma-node-inspector hidden" id="pharmaNodeInspector">
-              <div class="pharma-ni-head">
-                <span id="pharmaNiTitle">Node Output</span>
-                <button class="pharma-link-btn" id="pharmaNiClose" type="button">Close</button>
-              </div>
-              <pre class="pharma-step-json" id="pharmaNiJson"></pre>
-            </div>
-          </div>
-
-          <div class="pharma-grid">
-            <!-- Left: Active Model Chain Configurator (used by AI Workspace Chain Mode) -->
-            <div class="card pharma-input-card">
-              <div class="card-head" style="margin-bottom:0;">
-                <div>
-                  <h2 class="card-title">Active Model Chain</h2>
-                  <p class="card-sub">Models picked here run sequentially when <strong>Chain Mode</strong> is ON in AI Workspace.</p>
-                </div>
-              </div>
-
-              <div class="pharma-chain-selects" style="margin-top:4px;">
-                <div class="field" style="margin-bottom:0;">
-                  <label for="pharmaModelA">A · Extract</label>
-                  <select id="pharmaModelA"></select>
-                </div>
-                <div class="field" style="margin-bottom:0;">
-                  <label for="pharmaModelB">B · Verify</label>
-                  <select id="pharmaModelB"></select>
-                </div>
-                <div class="field" style="margin-bottom:0;">
-                  <label for="pharmaModelC">C · Finalize</label>
-                  <select id="pharmaModelC"></select>
-                </div>
-              </div>
-
-              <div class="pharma-run-row" style="margin-top:4px;">
-                <button class="btn-primary" id="pharmaAskWorkspaceBtn" type="button">Ask in AI Workspace →</button>
-                <span class="pharma-timer-text" id="pharmaChainSummary">llama3.2:3b (fast hot-RAM)</span>
-              </div>
-              <div class="pharma-selected-prompt hidden" id="pharmaSelectedPromptWrap">
-                <div class="pharma-fact-label">Selected Question</div>
-                <div class="pharma-fact-value" id="pharmaSelectedPrompt"></div>
+              <div class="ab-toolbar-right">
+                <span class="ab-dataset-meta" id="pharmaDatasetNote">13,748 trials · 1,620 vectors</span>
+                <button class="btn-secondary btn-sm" id="abAutoLayoutBtn" type="button" title="Arrange nodes by parallel wave">Auto-layout</button>
+                <button class="btn-secondary btn-sm" id="abValidateBtn" type="button">Validate</button>
+                <button class="btn-primary btn-sm" id="abSaveBtn" type="button">Save Flow</button>
               </div>
             </div>
 
-            <!-- Right: Selected Trace Decision & Matched Dataset Citations -->
-            <div class="card pharma-result-card">
-              <div class="pharma-decision-banner is-idle" id="pharmaDecisionBanner">
-                <div>
-                  <div class="pharma-decision-kicker" id="pharmaDecisionKicker">Latest Workspace Trace</div>
-                  <div class="pharma-decision-title" id="pharmaDecisionTitle">Select a run or ask in AI Workspace</div>
+            <!-- 3-Column Studio Body -->
+            <div class="ab-workspace">
+              <!-- Left Column: Draggable Node Palette -->
+              <aside class="ab-palette" aria-label="Node library">
+                <input class="ab-palette-search" id="abPaletteSearch" type="search" placeholder="Search nodes…" aria-label="Search nodes" />
+
+                <div class="ab-palette-scroll" id="abPaletteList">
+                  <div class="ab-pal-group">Flow</div>
+                  <div class="ab-pal-item" draggable="true" data-node-type="input">
+                    <span class="ab-pal-icon tone-blue">IN</span>
+                    <div><div class="ab-pal-name">Input</div><div class="ab-pal-sub">Starts a flow run</div></div>
+                  </div>
+                  <div class="ab-pal-item" draggable="true" data-node-type="output">
+                    <span class="ab-pal-icon tone-slate">OUT</span>
+                    <div><div class="ab-pal-name">Output</div><div class="ab-pal-sub">Final grounded answer</div></div>
+                  </div>
+
+                  <div class="ab-pal-group">Reasoning</div>
+                  <div class="ab-pal-item" draggable="true" data-node-type="agent">
+                    <span class="ab-pal-icon tone-orange">AI</span>
+                    <div><div class="ab-pal-name">Agent / LLM</div><div class="ab-pal-sub">Pick any local model</div></div>
+                  </div>
+                  <div class="ab-pal-item" draggable="true" data-node-type="router">
+                    <span class="ab-pal-icon tone-amber">RT</span>
+                    <div><div class="ab-pal-name">Router</div><div class="ab-pal-sub">Detects domain branch</div></div>
+                  </div>
+
+                  <div class="ab-pal-group">Context</div>
+                  <div class="ab-pal-item" draggable="true" data-node-type="rag">
+                    <span class="ab-pal-icon tone-teal">RAG</span>
+                    <div><div class="ab-pal-name">Dataset / RAG</div><div class="ab-pal-sub">13,748 pharma trials</div></div>
+                  </div>
+                  <div class="ab-pal-item" draggable="true" data-node-type="system_prompt">
+                    <span class="ab-pal-icon tone-violet">SYS</span>
+                    <div><div class="ab-pal-name">System Prompt</div><div class="ab-pal-sub">Reusable instructions</div></div>
+                  </div>
+
+                  <div class="ab-pal-group">Quality</div>
+                  <div class="ab-pal-item" draggable="true" data-node-type="guardrail">
+                    <span class="ab-pal-icon tone-green">GRD</span>
+                    <div><div class="ab-pal-name">Guardrail</div><div class="ab-pal-sub">Break-Stop policy gate</div></div>
+                  </div>
                 </div>
-                <span class="badge neutral" id="pharmaOverallBadge">Idle</span>
-              </div>
 
-              <div class="pharma-facts-grid hidden" id="pharmaFactsGrid"></div>
-
-              <div class="pharma-citations-strip hidden" id="pharmaCitationsStrip">
-                <div class="pharma-cs-head" id="pharmaCitationsHead">Matched Clinical Trials</div>
-                <div class="pharma-cs-list" id="pharmaCitationsList"></div>
-              </div>
-
-              <div class="pharma-result-footer">
-                <span class="pharma-citations-inline" id="pharmaCitationsSub">Every Chain Mode reply in AI Workspace saves its graph here</span>
-                <div style="display:flex;align-items:center;gap:8px;">
-                  <button class="pharma-link-btn" id="pharmaToggleJsonBtn" type="button">Raw JSON</button>
-                  <button class="code-copy-btn hidden" id="pharmaCopyGoldenBtn" type="button">Copy</button>
+                <div class="ab-palette-foot">
+                  <button class="btn-secondary btn-sm" id="pharmaIngestBtn" type="button" style="width:100%;">Re-index CSV</button>
                 </div>
+              </aside>
+
+              <!-- Center Column: Interactive Dot-Grid Drag-and-Drop Canvas -->
+              <div class="ab-canvas-wrap" id="abCanvasWrap">
+                <svg class="ab-edges-svg" id="abEdgesSvg" aria-hidden="true"></svg>
+                <div class="ab-nodes-layer" id="abNodesLayer"></div>
+                <div class="ab-canvas-hint">Drag nodes from left · Drag from right dot (●) to left dot (●) to connect · Click a wire to remove</div>
               </div>
 
-              <pre class="pharma-json-box hidden" id="pharmaGoldenJson"></pre>
-            </div>
-          </div>
+              <!-- Right Column: Playground | Settings | Traces -->
+              <aside class="ab-right-panel" aria-label="Flow inspector">
+                <div class="ab-right-tabs" role="tablist">
+                  <button class="ab-tab active" data-ab-tab="playground" role="tab" type="button">Playground</button>
+                  <button class="ab-tab" data-ab-tab="settings" role="tab" type="button">Settings</button>
+                  <button class="ab-tab" data-ab-tab="traces" role="tab" type="button">Traces</button>
+                </div>
 
-          <div class="card pharma-traces-card">
-            <div class="card-head" style="margin-bottom:10px;">
-              <div>
-                <h2 class="card-title">Recent Runs</h2>
-                <p class="card-sub">Saved locally in SQLite (click any row to reload its graph)</p>
-              </div>
-              <button class="btn-secondary btn-sm" id="pharmaRefreshTracesBtn" type="button">Refresh</button>
+                <!-- Tab 1: Playground -->
+                <div class="ab-tab-pane" id="abPanePlayground">
+                  <div class="ab-play-messages" id="abPlayMessages">
+                    <div class="ab-play-empty">
+                      <div class="ab-play-empty-title">Test this flow</div>
+                      <div class="ab-play-empty-sub">Send a message and watch it execute across parallel waves on the canvas.</div>
+                      <div class="ab-play-prompts">
+                        <button class="ab-quick-prompt" type="button" data-prompt="Summarize Phase 2 melanoma trials by Sanofi and key outcomes.">Summarize Phase 2 melanoma trials by Sanofi</button>
+                        <button class="ab-quick-prompt" type="button" data-prompt="Patient taking Lumivax developed lip swelling and breathing trouble. Went to ER for epi-pen.">Test adverse event safety guardrail</button>
+                        <button class="ab-quick-prompt" type="button" data-prompt="Compare leukemia trials in data/sovereign.db for NCT00003305.">Lookup trial NCT00003305</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="ab-play-compose">
+                    <textarea id="abPlayInput" rows="2" placeholder="Ask your flow something…"></textarea>
+                    <div class="ab-play-actions">
+                      <span class="ab-play-status" id="abPlayStatus">Ready</span>
+                      <div style="display:flex;gap:6px;">
+                        <button class="btn-secondary btn-sm hidden" id="abPlayStopBtn" type="button">Stop</button>
+                        <button class="btn-primary btn-sm" id="abPlayRunBtn" type="button">Run Flow</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Tab 2: Node Settings Inspector -->
+                <div class="ab-tab-pane hidden" id="abPaneSettings">
+                  <div id="abSettingsBody" class="ab-settings-body">
+                    <div class="ab-play-empty-sub" style="padding:20px 4px;text-align:center;">Click any node on the canvas to configure its local model, prompt, or parameters.</div>
+                  </div>
+                </div>
+
+                <!-- Tab 3: Observability & Waterfall Trace Inspector -->
+                <div class="ab-tab-pane hidden" id="abPaneTraces">
+                  <div class="ab-obs-kpis" id="abObsKpis">
+                    <div class="ab-obs-kpi"><span class="ab-obs-lbl">Runs</span><strong id="abKpiRuns">0</strong></div>
+                    <div class="ab-obs-kpi"><span class="ab-obs-lbl">Avg Time</span><strong id="abKpiLatency">—</strong></div>
+                    <div class="ab-obs-kpi"><span class="ab-obs-lbl">Pass Rate</span><strong id="abKpiPass">—</strong></div>
+                  </div>
+                  <div class="ab-traces-list" id="abTracesList"></div>
+                  <div class="ab-trace-waterfall hidden" id="abTraceWaterfall"></div>
+                </div>
+              </aside>
             </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>Category</th><th>Result</th><th>Chain</th><th>Time</th><th>Trace ID</th></tr>
-                </thead>
-                <tbody id="pharmaTracesBody"></tbody>
-              </table>
-            </div>
-            <div id="pharmaTraceDetail" class="pharma-trace-detail hidden"></div>
           </div>
         </section>
       </main>
@@ -919,10 +868,8 @@
       </div>
     </div>
   </div>
-
-  <canvas class="snow-canvas" id="snowCanvas" aria-hidden="true"></canvas>
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="chimera_workspace_controller.js?v=22"></script>
+  <script src="chimera_workspace_controller.js?v=24"></script>
 </body>
 </html>

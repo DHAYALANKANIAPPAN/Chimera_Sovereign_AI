@@ -18,6 +18,7 @@ import mimetypes
 import re
 import subprocess
 import sys
+import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -634,6 +635,12 @@ def make_handler(app: ChimeraSovereignApp):
                 })
                 return
 
+            if path == "/api/pharma/flows":
+                self._send_json(HTTPStatus.OK, {
+                    "flows": app.storage.list_agent_flows(),
+                })
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
 
         def do_POST(self) -> None:
@@ -730,6 +737,20 @@ def make_handler(app: ChimeraSovereignApp):
 
             if path == "/api/pharma/graph/stream":
                 self._handle_pharma_graph_stream(payload)
+                return
+
+            if path == "/api/pharma/flows":
+                saved = app.storage.save_agent_flow(payload)
+                self._send_json(HTTPStatus.OK, {"flow": saved})
+                return
+
+            if path == "/api/pharma/flows/validate":
+                res = app.pharma_graph.validate_custom_graph(payload)
+                self._send_json(HTTPStatus.OK, res)
+                return
+
+            if path == "/api/pharma/flows/run/stream":
+                self._handle_custom_flow_stream(payload)
                 return
 
             if path == "/api/pharma/ingest":
@@ -942,8 +963,52 @@ def make_handler(app: ChimeraSovereignApp):
             except Exception as exc:
                 self._write_sse("error", {"error": str(exc)})
 
+        def _handle_custom_flow_stream(self, payload: dict[str, Any]) -> None:
+            raw_input = str(payload.get("input", "")).strip()
+            if not raw_input:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Please enter a prompt to test this flow."})
+                return
+            graph = payload.get("graph") if isinstance(payload.get("graph"), dict) else None
+            if not graph:
+                flows = app.storage.list_agent_flows()
+                graph = flows[0] if flows else app.storage.default_starter_flow()
+
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+            write_lock = threading.Lock()
+
+            def emit(event_name: str, data: dict[str, Any]) -> None:
+                with write_lock:
+                    self._write_sse(event_name, data)
+
+            try:
+                result = app.pharma_graph.run_custom_graph_stream(
+                    graph=graph,
+                    raw_input=raw_input,
+                    emit=emit,
+                )
+                saved = app.storage.record_pharma_trace(result)
+                emit("done", {
+                    "trace": saved,
+                    "answer_text": str(result.get("answer_text") or ""),
+                })
+            except Exception as exc:
+                emit("error", {"error": str(exc)})
+
         def do_DELETE(self) -> None:
             path = urlparse(self.path).path
+            flow_match = re.fullmatch(r"/api/pharma/flows/([^/]+)", path)
+            if flow_match:
+                ok = app.storage.delete_agent_flow(unquote(flow_match.group(1)))
+                self._send_json(HTTPStatus.OK if ok else HTTPStatus.NOT_FOUND, {"deleted": ok})
+                return
+
             dep_match = re.fullmatch(r"/api/dependencies/(\d+)", path)
             if dep_match:
                 ok = app.storage.delete_dependency(int(dep_match.group(1)))

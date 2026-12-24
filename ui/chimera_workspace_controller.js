@@ -19,7 +19,6 @@
      - ChimeraApiClientAdapter         (REST client for /api/*)
      - ChimeraWorkspaceView            (DOM rendering for all 7 views)
      - ChimeraWorkspaceController      (event & workflow coordinator)
-     - ChimeraSnowEffectHandler        (falling snow + interactive settled bottom snowbank)
    ========================================================================== */
 
 (() => {
@@ -86,9 +85,9 @@
 
   const VIEW_META = Object.freeze({
     dashboard: { title: 'Dashboard', sub: 'Real host telemetry, Ollama inventory, and SQLite audit state', cta: '+ Add Dependency' },
-    workspace: { title: 'AI Workspace', sub: 'Calm local chat with file insert, inline model switcher, and voice input', cta: '+ Register Model' },
+    workspace: { title: 'AI Workspace', sub: 'Governed local inference and multi-agent execution', cta: '+ Register Model' },
     gateway: { title: 'Model Gateway', sub: 'Local Ollama Playground with live 5-step policy trace', cta: '+ Register Model' },
-    pharma: { title: 'Pharma Graph', sub: 'Sequential LangChain + LangGraph Break-Stop pipeline with offline trace inspector', cta: 'Refresh Status' },
+    pharma: { title: 'Pharma Graph', sub: 'Drag-and-drop parallel agent builder with live trace observability', cta: 'Refresh Status' },
     models: { title: 'Models', sub: 'Live Ollama inventory, models.txt status, and measured SQLite latency', cta: '+ Register Model' },
     dependencies: { title: 'Dependencies', sub: 'Stack inventory, external reach, and verified exit plans', cta: '+ Add Dependency' },
     policies: { title: 'Policies', sub: 'Active data rules enforced live in Model Gateway & audit log', cta: 'Export Audit CSV' },
@@ -637,8 +636,6 @@
         globalSearch: document.getElementById('globalSearch'),
         contentArea: document.getElementById('contentArea'),
         openSettingsBtn: document.getElementById('openSettingsBtn'),
-        snowToggleBtn: document.getElementById('snowToggleBtn'),
-        snowCanvas: document.getElementById('snowCanvas'),
 
         views: {
           dashboard: document.getElementById('view-dashboard'),
@@ -2801,21 +2798,20 @@
     }
 
     async _streamWorkspaceChain(targetMsg, promptText) {
-      const chain = this._getActivePharmaChain();
-      targetMsg.model = `${chain.model_a} → ${chain.model_b} → ${chain.model_c}`;
-      targetMsg.content = '*Starting LangGraph chain…*';
+      const flow = (typeof pharmaGraphController !== 'undefined' && pharmaGraphController.flow)
+        ? pharmaGraphController.flow
+        : null;
+      const agentModels = flow
+        ? [...new Set((flow.nodes || []).filter((n) => n.type === 'agent').map((n) => n.config?.model || 'llama3.2:3b'))]
+        : ['llama3.2:3b'];
+      targetMsg.model = agentModels.join(' ∥ ') || 'agent-flow';
+      targetMsg.content = '*Running agent flow…*';
       this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
 
-      const res = await fetch('/api/pharma/graph/stream', {
+      const res = await fetch('/api/pharma/flows/run/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          input: promptText,
-          use_case: 'auto',
-          model_a: chain.model_a,
-          model_b: chain.model_b,
-          model_c: chain.model_c,
-        }),
+        body: JSON.stringify({ input: promptText, graph: flow }),
         signal: this.wsAbort.signal,
       });
       if (!res.ok || !res.body) {
@@ -2826,7 +2822,7 @@
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      const progress = [];
+      const progress = new Map();
 
       while (true) {
         const { value, done } = await reader.read();
@@ -2841,23 +2837,23 @@
           const evName = eventLine.slice(6).trim();
           const evData = JSON.parse(dataLine.slice(5).trim());
           if (evName === 'node_start') {
-            progress.push(`- ⏳ **${evData.label}** (${evData.model})…`);
-            targetMsg.content = progress.join('\n');
+            progress.set(evData.node_id, `- ⏳ **${evData.label}** (wave ${evData.wave + 1} · ${evData.model})…`);
+            targetMsg.content = Array.from(progress.values()).join('\n');
             this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
           } else if (evName === 'node_done') {
             const sec = ((evData.latency_ms || 0) / 1000).toFixed(1);
             const icon = evData.status === 'bad' ? '🔴' : evData.status === 'warn' ? '🟡' : '🟢';
-            if (progress.length) progress[progress.length - 1] = `- ${icon} **${evData.label}** (${evData.model} · ${sec}s)`;
-            targetMsg.content = progress.join('\n');
+            progress.set(evData.node_id, `- ${icon} **${evData.label}** (${evData.model} · ${sec}s)`);
+            targetMsg.content = Array.from(progress.values()).join('\n');
             this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
           } else if (evName === 'done' && evData.trace) {
             targetMsg.traceId = evData.trace.trace_id;
-            targetMsg.content = evData.answer_text || `Decision: **${evData.trace.break_stop_status}** (${evData.trace.trace_id})`;
+            targetMsg.content = evData.answer_text || `Completed (${evData.trace.trace_id})`;
             if (typeof pharmaGraphController !== 'undefined') {
               pharmaGraphController.loadTraces(evData.trace.trace_id);
             }
           } else if (evName === 'error') {
-            throw new Error(evData.error || 'Chain error');
+            throw new Error(evData.error || 'Flow execution error');
           }
         }
       }
@@ -3855,490 +3851,6 @@
   }
 
   /* ------------------------------------------------------------------------
-     6. ChimeraSnowEffectHandler
-     Interactive icy-blue canvas snowfall (Chimera palette: #7CC4FA / #BAE6FD / #E0F2FE):
-       - Gentle ambient snowflakes that deflect sideways/downward near cursor
-       - Soft bottom snowbank that naturally grows and spreads over time
-       - Sweeping mouse over the drift brushes, parts, and clears it smoothly
-       - Clicking near the drift triggers a soft icy-blue snow splash
-       - Smooth fade-in/out when toggled On/Off
-     ------------------------------------------------------------------------ */
-  class ChimeraSnowEffectHandler {
-    constructor(canvas, toggleBtn) {
-      this.canvas = canvas;
-      this.ctx = canvas ? canvas.getContext('2d') : null;
-      this.toggleBtn = toggleBtn;
-      this.storageKey = 'chimera_snow_enabled';
-      this.flakes = [];
-      this.particles = [];
-      this.snowballs = [];
-      this.maxParticles = 140;
-      this.maxSnowballs = 14;
-      this.binSize = 6;
-      this.drift = [];
-      this.maxDrift = 48;
-      this.startedAt = 0;
-      this.capOpacity = 0;
-      this.cursor = { x: -999, y: -999, vx: 0, vy: 0, active: false, lastAt: 0 };
-      this.lastBrushAt = 0;
-      this.fadeTimer = null;
-      this.rafId = null;
-      this.width = 0;
-      this.height = 0;
-      this.enabled = this._readPreference();
-
-      this._onResize = () => this._resize();
-      this._onPointerMove = (e) => this._handleMove(e);
-      this._onPointerLeave = () => { this.cursor.active = false; };
-      this._onPointerDown = (e) => this._handleBurst(e);
-      this._onVisibility = () => {
-        if (document.hidden) {
-          this._stopLoop();
-        } else if (this.enabled) {
-          this._startLoop();
-        }
-      };
-    }
-
-    _readPreference() {
-      try {
-        const saved = localStorage.getItem(this.storageKey);
-        return saved === null ? true : saved === 'true';
-      } catch {
-        return true;
-      }
-    }
-
-    _savePreference(val) {
-      try { localStorage.setItem(this.storageKey, String(val)); } catch {}
-    }
-
-    start() {
-      if (!this.canvas || !this.ctx) return;
-      this._resize();
-      window.addEventListener('resize', this._onResize, { passive: true });
-      window.addEventListener('mousemove', this._onPointerMove, { passive: true });
-      document.addEventListener('mouseleave', this._onPointerLeave, { passive: true });
-      window.addEventListener('pointerdown', this._onPointerDown, { passive: true });
-      document.addEventListener('visibilitychange', this._onVisibility);
-      if (this.toggleBtn) {
-        this.toggleBtn.addEventListener('click', () => this.toggle());
-      }
-      this._applyState();
-    }
-
-    toggle() {
-      this.enabled = !this.enabled;
-      this._savePreference(this.enabled);
-      this._applyState();
-    }
-
-    _driftHeightAt(x) {
-      if (!this.drift.length) return 0;
-      const idx = Math.max(0, Math.min(this.drift.length - 1, Math.floor(x / this.binSize)));
-      return this.drift[idx] || 0;
-    }
-
-    _depositSnow(x, amount) {
-      if (!this.drift.length) return;
-      const idx = Math.max(0, Math.min(this.drift.length - 1, Math.floor(x / this.binSize)));
-      // Spread slightly wider so accumulated drifts grow organically.
-      for (let off = -3; off <= 3; off += 1) {
-        const j = idx + off;
-        if (j < 0 || j >= this.drift.length) continue;
-        const w = Math.max(0.18, 1 - Math.abs(off) * 0.24);
-        this.drift[j] = Math.min(this.maxDrift, this.drift[j] + amount * w);
-      }
-    }
-
-    _disturbSnowbank(clientX, radiusBins, force, puffCount, pushDir = 0) {
-      const center = Math.floor(clientX / this.binSize);
-      let scooped = 0;
-
-      for (let off = -radiusBins; off <= radiusBins; off += 1) {
-        const j = center + off;
-        if (j < 0 || j >= this.drift.length) continue;
-        const falloff = Math.cos((off / (radiusBins + 1)) * (Math.PI / 2));
-        const take = Math.min(this.drift[j], force * falloff);
-        this.drift[j] = Math.max(0, this.drift[j] - take);
-        scooped += take;
-      }
-
-      // Roll the brushed snow into soft round snowball clumps (instead of splitting water/waves).
-      if (scooped > 1.8) {
-        const dir = pushDir >= 0 ? 1 : -1;
-        const existing = this.snowballs.find((b) => Math.abs(b.x - clientX) < 38);
-        if (existing) {
-          existing.r = Math.min(13, existing.r + Math.min(1.6, scooped * 0.08));
-          existing.vx = Math.max(-4.5, Math.min(4.5, existing.vx * 0.5 + dir * (1.2 + Math.min(2.2, Math.abs(pushDir) * 0.14))));
-          existing.life = Math.min(480, existing.life + 140);
-        } else {
-          if (this.snowballs.length >= this.maxSnowballs) this.snowballs.shift();
-          this.snowballs.push({
-            x: clientX + dir * (radiusBins * this.binSize * 0.45),
-            y: this.height - Math.max(4, this._driftHeightAt(clientX)),
-            vx: dir * (1.0 + Math.min(2.6, Math.abs(pushDir) * 0.15)),
-            vy: -0.9 - Math.random() * 0.8,
-            r: Math.max(4.5, Math.min(10, 3.8 + scooped * 0.18)),
-            rot: Math.random() * Math.PI * 2,
-            life: 420,
-          });
-        }
-      }
-
-      // Tiny powdery wisps that float up gently from the brushed path.
-      for (let i = 0; i < Math.min(puffCount, 5); i += 1) {
-        const spread = (Math.random() - 0.5) * radiusBins * this.binSize * 0.9;
-        this._pushParticle({
-          x: clientX + spread,
-          y: this.height - Math.max(3, this._driftHeightAt(clientX + spread)),
-          vx: (Math.random() - 0.5) * 1.6 + Math.max(-1.8, Math.min(1.8, pushDir * 0.1)),
-          vy: -(0.9 + Math.random() * 1.5),
-          r: 1.4 + Math.random() * 1.8,
-          alpha: 0.6 + Math.random() * 0.25,
-          gravity: 0.08,
-          sparkle: false,
-        });
-      }
-    }
-
-    _handleMove(event) {
-      if (!this.enabled || document.hidden) return;
-      const now = performance.now();
-      const dt = Math.max(1, now - (this.cursor.lastAt || now));
-      const dx = this.cursor.active ? event.clientX - this.cursor.x : 0;
-      const dy = this.cursor.active ? event.clientY - this.cursor.y : 0;
-      this.cursor.vx = (dx / dt) * 16;
-      this.cursor.vy = (dy / dt) * 16;
-      this.cursor.x = event.clientX;
-      this.cursor.y = event.clientY;
-      this.cursor.lastAt = now;
-      this.cursor.active = true;
-
-      if (!this.drift.length) return;
-      const surfaceY = this.height - this._driftHeightAt(event.clientX);
-      if (event.clientY < surfaceY - 18) return;
-
-      if (now - this.lastBrushAt < 22) return;
-      this.lastBrushAt = now;
-      this._disturbSnowbank(event.clientX, 7, 5.2, 5, this.cursor.vx);
-    }
-
-    _handleBurst(event) {
-      if (!this.enabled || document.hidden || !this.drift.length) return;
-      if (this.toggleBtn && this.toggleBtn.contains(event.target)) return;
-      const surfaceY = this.height - this._driftHeightAt(event.clientX);
-      if (event.clientY < surfaceY - 28) return;
-      this._disturbSnowbank(event.clientX, 11, 10.5, 20, 0);
-    }
-
-    _pushParticle(p) {
-      if (this.particles.length >= this.maxParticles) {
-        this.particles.shift();
-      }
-      this.particles.push(p);
-    }
-
-    _applyState() {
-      clearTimeout(this.fadeTimer);
-      document.body.classList.toggle('snow-active', this.enabled);
-      if (this.toggleBtn) {
-        this.toggleBtn.classList.toggle('active', this.enabled);
-        this.toggleBtn.setAttribute('aria-pressed', String(this.enabled));
-        this.toggleBtn.title = this.enabled ? 'Turn off winter snow' : 'Turn on winter snow';
-      }
-      if (this.enabled) {
-        if (!this.startedAt) this.startedAt = performance.now();
-        if (!this.flakes.length) this._seedFlakes();
-        if (!this.drift.length) this._seedDrift();
-        this._startLoop();
-      } else {
-        document.documentElement.style.setProperty('--snow-cap-opacity', '0');
-        // Wait for the CSS opacity fade-out before halting rAF and clearing.
-        this.fadeTimer = setTimeout(() => {
-          if (!this.enabled) {
-            this._stopLoop();
-            this.particles = [];
-            this.snowballs = [];
-            this.capOpacity = 0;
-            this.startedAt = 0;
-            this._seedDrift();
-            this.ctx.clearRect(0, 0, this.width, this.height);
-          }
-        }, 440);
-      }
-    }
-
-    _resize() {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      this.width = window.innerWidth;
-      this.height = window.innerHeight;
-      this.canvas.width = Math.floor(this.width * dpr);
-      this.canvas.height = Math.floor(this.height * dpr);
-      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      this._seedDrift();
-      if (this.enabled) this._seedFlakes();
-    }
-
-    _seedDrift() {
-      const bins = Math.max(10, Math.ceil(this.width / this.binSize) + 1);
-      // Start completely clear on page load — snow accumulates gradually over time.
-      this.drift = new Array(bins).fill(0);
-      this.snowballs = [];
-      this.capOpacity = 0;
-      document.documentElement.style.setProperty('--snow-cap-opacity', '0');
-    }
-
-    _seedFlakes() {
-      const count = Math.min(105, Math.max(48, Math.round(this.width / 17)));
-      this.flakes = Array.from({ length: count }, () => ({
-        x: Math.random() * this.width,
-        y: Math.random() * this.height,
-        r: 1.4 + Math.random() * 2.8,
-        vx: 0,
-        vy: 0.42 + Math.random() * 0.92,
-        boostY: 0,
-        drift: 0.28 + Math.random() * 0.52,
-        phase: Math.random() * Math.PI * 2,
-        alpha: 0.45 + Math.random() * 0.45,
-        sparkle: Math.random() < 0.24,
-      }));
-    }
-
-    _startLoop() {
-      if (this.rafId !== null || document.hidden) return;
-      const tick = (now) => {
-        if (!this.enabled) {
-          this.rafId = null;
-          return;
-        }
-        this._drawFrame(now * 0.001);
-        this.rafId = requestAnimationFrame(tick);
-      };
-      this.rafId = requestAnimationFrame(tick);
-    }
-
-    _stopLoop() {
-      if (this.rafId !== null) {
-        cancelAnimationFrame(this.rafId);
-        this.rafId = null;
-      }
-    }
-
-    _smoothDrift() {
-      // Only relax very steep cliffs so cleared paths stay calm (no water/wave sloshing).
-      for (let i = 1; i < this.drift.length - 1; i += 1) {
-        const leftDiff = this.drift[i] - this.drift[i - 1];
-        const rightDiff = this.drift[i] - this.drift[i + 1];
-        if (leftDiff > 2.2) {
-          const shift = (leftDiff - 2.2) * 0.08;
-          this.drift[i] -= shift;
-          this.drift[i - 1] += shift;
-        }
-        if (rightDiff > 2.2) {
-          const shift = (rightDiff - 2.2) * 0.08;
-          this.drift[i] -= shift;
-          this.drift[i + 1] += shift;
-        }
-      }
-    }
-
-    _drawSnowballs() {
-      const ctx = this.ctx;
-      for (let i = this.snowballs.length - 1; i >= 0; i -= 1) {
-        const b = this.snowballs[i];
-        b.x += b.vx;
-        b.vx *= 0.965;
-        b.rot += b.vx * 0.08;
-        b.vy += 0.14;
-        b.y += b.vy;
-        const groundY = this.height - Math.max(0, this._driftHeightAt(b.x)) - b.r * 0.65;
-        if (b.y > groundY) {
-          b.y = groundY;
-          b.vy = 0;
-        }
-        b.life -= 1;
-        if (b.life < 120) b.r *= 0.992;
-        if (b.life <= 0 || b.r < 1.8 || b.x < -30 || b.x > this.width + 30) {
-          if (b.x >= 0 && b.x <= this.width) this._depositSnow(b.x, 0.9);
-          this.snowballs.splice(i, 1);
-          continue;
-        }
-
-        ctx.save();
-        ctx.translate(b.x, b.y);
-        ctx.rotate(b.rot);
-        ctx.shadowColor = 'rgba(15, 23, 42, 0.14)';
-        ctx.shadowBlur = 7;
-        ctx.shadowOffsetY = 2;
-        const g = ctx.createRadialGradient(-b.r * 0.3, -b.r * 0.3, b.r * 0.15, 0, 0, b.r);
-        g.addColorStop(0, 'rgba(255, 255, 255, 1)');
-        g.addColorStop(0.75, 'rgba(248, 250, 252, 0.96)');
-        g.addColorStop(1, 'rgba(226, 232, 240, 0.92)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(0, 0, b.r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-    }
-
-    _drawSnowbank() {
-      const ctx = this.ctx;
-      const n = this.drift.length;
-      if (n < 2) return;
-
-      // Crisp realistic soft white snowbank with subtle neutral depth shadow (zero blue tint).
-      const grad = ctx.createLinearGradient(0, this.height - this.maxDrift, 0, this.height);
-      grad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
-      grad.addColorStop(0.55, 'rgba(248, 250, 252, 0.95)');
-      grad.addColorStop(1, 'rgba(236, 240, 243, 0.92)');
-
-      ctx.save();
-      ctx.shadowColor = 'rgba(15, 23, 42, 0.10)';
-      ctx.shadowBlur = 10;
-      ctx.shadowOffsetY = -2;
-      ctx.beginPath();
-      ctx.moveTo(0, this.height);
-      for (let i = 0; i < n; i += 1) {
-        ctx.lineTo(i * this.binSize, this.height - this.drift[i]);
-      }
-      ctx.lineTo(this.width, this.height);
-      ctx.closePath();
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      // Delicate neutral shadow rim so the white drift reads cleanly on light backgrounds.
-      ctx.shadowColor = 'transparent';
-      ctx.beginPath();
-      for (let i = 0; i < n; i += 1) {
-        const x = i * this.binSize;
-        const y = this.height - this.drift[i];
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.34)';
-      ctx.lineWidth = 1.25;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    _drawSnowItem(x, y, r, alpha, sparkle, rot) {
-      const ctx = this.ctx;
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      if (sparkle) {
-        ctx.translate(x, y);
-        ctx.rotate(rot);
-        ctx.shadowColor = 'rgba(100, 116, 139, 0.25)';
-        ctx.shadowBlur = 2.5;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
-        ctx.lineWidth = 1.25;
-        const arm = r * 1.48;
-        for (let i = 0; i < 3; i += 1) {
-          ctx.beginPath();
-          ctx.moveTo(-arm, 0);
-          ctx.lineTo(arm, 0);
-          ctx.stroke();
-          ctx.rotate(Math.PI / 3);
-        }
-      } else {
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
-        ctx.beginPath();
-        ctx.arc(x, y + 0.6, r + 0.75, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-        ctx.beginPath();
-        ctx.arc(x, y, r * 0.92, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    _drawFrame(t) {
-      const ctx = this.ctx;
-      ctx.clearRect(0, 0, this.width, this.height);
-
-      const repulseRadius = 110;
-      const repulseSq = repulseRadius * repulseRadius;
-
-      // 1. Falling icy-blue snowflakes with gentle mouse deflection and natural accumulation.
-      for (const f of this.flakes) {
-        if (this.cursor.active) {
-          const dx = f.x - this.cursor.x;
-          const dy = f.y - this.cursor.y;
-          const distSq = dx * dx + dy * dy;
-          if (distSq < repulseSq && distSq > 1) {
-            const dist = Math.sqrt(distSq);
-            const strength = (1 - dist / repulseRadius) * 0.55;
-            f.vx += (dx / dist) * strength + Math.max(-1.2, Math.min(1.2, this.cursor.vx * 0.04));
-            f.boostY += Math.abs(dy / dist) * strength * 0.65 + 0.15;
-          }
-        }
-
-        f.vx *= 0.94;
-        f.boostY *= 0.93;
-        f.x += Math.sin(t * f.drift + f.phase) * 0.45 + f.vx;
-        f.y += f.vy + Math.min(3.5, f.boostY);
-
-        const floorY = this.height - this._driftHeightAt(f.x);
-        if (f.y >= floorY) {
-          this._depositSnow(f.x, 0.26);
-          f.y = -8;
-          f.x = Math.random() * this.width;
-          f.vx = 0;
-          f.boostY = 0;
-        }
-        if (f.x > this.width + 8) f.x = -8;
-        if (f.x < -8) f.x = this.width + 8;
-
-        this._drawSnowItem(f.x, f.y, f.r, f.alpha, f.sparkle, t * 0.35 + f.phase);
-      }
-
-      // Decay cursor velocity gently so stationary pointer stops pushing.
-      this.cursor.vx *= 0.85;
-      this.cursor.vy *= 0.85;
-
-      // 2. Smooth bottom white snow drift + gradually build composer cap opacity over ~45s.
-      if (this.startedAt) {
-        const elapsedSec = (performance.now() - this.startedAt) * 0.001;
-        const targetCap = Math.min(1, Math.max(0, (elapsedSec - 6) / 40));
-        if (Math.abs(targetCap - this.capOpacity) > 0.02) {
-          this.capOpacity = targetCap;
-          document.documentElement.style.setProperty('--snow-cap-opacity', targetCap.toFixed(2));
-        }
-      }
-      this._smoothDrift();
-      if (this.drift.some((h) => h > 0.4)) {
-        this._drawSnowbank();
-      }
-      this._drawSnowballs();
-
-      // 3. Displaced icy-blue snow puffs from brushing or clicking the drift.
-      for (let i = this.particles.length - 1; i >= 0; i -= 1) {
-        const p = this.particles[i];
-        p.x += p.vx;
-        p.y += p.vy;
-        p.vy += p.gravity;
-        p.vx *= 0.985;
-
-        const floorY = this.height - this._driftHeightAt(p.x);
-        if (p.vy > 0 && p.y >= floorY) {
-          this._depositSnow(p.x, 0.58);
-          this.particles.splice(i, 1);
-          continue;
-        }
-        if (p.x < -20 || p.x > this.width + 20 || p.y > this.height + 20) {
-          this.particles.splice(i, 1);
-          continue;
-        }
-        this._drawSnowItem(p.x, p.y, p.r, p.alpha, p.sparkle, t * 2 + i);
-      }
-    }
-  }
-
-  /* ------------------------------------------------------------------------
      ChimeraPharmaGraphController
      Clean executive controller for the Pharma Graph tab:
        - Compact status strip (dots, zero clutter)
@@ -4349,344 +3861,569 @@
      ------------------------------------------------------------------------ */
   class ChimeraPharmaGraphController {
     constructor() {
+      this.flow = { id: 'starter_pharma_rag', name: 'Pharma RAG Agent', nodes: [], edges: [] };
+      this.availableModels = ['llama3.2:3b', 'qwen3.5:4b', 'deepseek-r1:1.5b', 'mistral:7b'];
       this.traces = [];
-      this.nodeSpans = {};
-      this.selectedNode = null;
+      this.selectedNodeId = null;
       this.selectedTraceId = null;
-      this.nodeOrder = [
-        'retrieve_evidence',
-        'extract_facts',
-        'evaluate_rules_and_verify',
-        'guard_schema_and_finalize',
-      ];
+      this.draggingNode = null;
+      this.connectingFrom = null;
+      this.nodeStates = {};
+      this.running = false;
+      this.abortController = null;
+      this.timerHandle = null;
       this.el = {
-        statusPills: document.getElementById('pharmaStatusPills'),
+        flowName: document.getElementById('abFlowName'),
+        counts: document.getElementById('abCounts'),
         datasetNote: document.getElementById('pharmaDatasetNote'),
         ingestBtn: document.getElementById('pharmaIngestBtn'),
-        chainSummary: document.getElementById('pharmaChainSummary'),
-        modelA: document.getElementById('pharmaModelA'),
-        modelB: document.getElementById('pharmaModelB'),
-        modelC: document.getElementById('pharmaModelC'),
-        askWorkspaceBtn: document.getElementById('pharmaAskWorkspaceBtn'),
-        selectedPromptWrap: document.getElementById('pharmaSelectedPromptWrap'),
-        selectedPrompt: document.getElementById('pharmaSelectedPrompt'),
-        graphFlow: document.getElementById('pharmaGraphFlow'),
-        nodeInspector: document.getElementById('pharmaNodeInspector'),
-        niTitle: document.getElementById('pharmaNiTitle'),
-        niJson: document.getElementById('pharmaNiJson'),
-        niClose: document.getElementById('pharmaNiClose'),
-        gnMeta: {
-          retrieve_evidence: document.getElementById('pharmaGnMeta1'),
-          extract_facts: document.getElementById('pharmaGnMeta2'),
-          evaluate_rules_and_verify: document.getElementById('pharmaGnMeta3'),
-          guard_schema_and_finalize: document.getElementById('pharmaGnMeta4'),
+        autoLayoutBtn: document.getElementById('abAutoLayoutBtn'),
+        validateBtn: document.getElementById('abValidateBtn'),
+        saveBtn: document.getElementById('abSaveBtn'),
+        paletteSearch: document.getElementById('abPaletteSearch'),
+        paletteList: document.getElementById('abPaletteList'),
+        canvasWrap: document.getElementById('abCanvasWrap'),
+        edgesSvg: document.getElementById('abEdgesSvg'),
+        nodesLayer: document.getElementById('abNodesLayer'),
+        tabs: Array.from(document.querySelectorAll('[data-ab-tab]')),
+        panes: {
+          playground: document.getElementById('abPanePlayground'),
+          settings: document.getElementById('abPaneSettings'),
+          traces: document.getElementById('abPaneTraces'),
         },
-        decisionBanner: document.getElementById('pharmaDecisionBanner'),
-        decisionKicker: document.getElementById('pharmaDecisionKicker'),
-        decisionTitle: document.getElementById('pharmaDecisionTitle'),
-        overallBadge: document.getElementById('pharmaOverallBadge'),
-        factsGrid: document.getElementById('pharmaFactsGrid'),
-        citationsStrip: document.getElementById('pharmaCitationsStrip'),
-        citationsHead: document.getElementById('pharmaCitationsHead'),
-        citationsList: document.getElementById('pharmaCitationsList'),
-        citationsSub: document.getElementById('pharmaCitationsSub'),
-        toggleJsonBtn: document.getElementById('pharmaToggleJsonBtn'),
-        copyGoldenBtn: document.getElementById('pharmaCopyGoldenBtn'),
-        goldenJson: document.getElementById('pharmaGoldenJson'),
-        refreshTracesBtn: document.getElementById('pharmaRefreshTracesBtn'),
-        tracesBody: document.getElementById('pharmaTracesBody'),
-        traceDetail: document.getElementById('pharmaTraceDetail'),
+        playMessages: document.getElementById('abPlayMessages'),
+        playInput: document.getElementById('abPlayInput'),
+        playStatus: document.getElementById('abPlayStatus'),
+        playRunBtn: document.getElementById('abPlayRunBtn'),
+        playStopBtn: document.getElementById('abPlayStopBtn'),
+        settingsBody: document.getElementById('abSettingsBody'),
+        kpiRuns: document.getElementById('abKpiRuns'),
+        kpiLatency: document.getElementById('abKpiLatency'),
+        kpiPass: document.getElementById('abKpiPass'),
+        tracesList: document.getElementById('abTracesList'),
+        traceWaterfall: document.getElementById('abTraceWaterfall'),
       };
+    }
+
+    _typeMeta(type) {
+      const map = {
+        input: { code: 'IN', tone: 'tone-blue', label: 'Query Input', role: 'Input' },
+        output: { code: 'OUT', tone: 'tone-slate', label: 'Grounded Output', role: 'Output' },
+        agent: { code: 'AI', tone: 'tone-orange', label: 'AI Agent', role: 'Agent / LLM' },
+        router: { code: 'RT', tone: 'tone-amber', label: 'Semantic Router', role: 'Router' },
+        rag: { code: 'RAG', tone: 'tone-teal', label: 'Dataset / RAG', role: 'Dataset / RAG' },
+        system_prompt: { code: 'SYS', tone: 'tone-violet', label: 'System Prompt', role: 'Prompt' },
+        guardrail: { code: 'GRD', tone: 'tone-green', label: 'Guardrail Gate', role: 'Guardrail' },
+      };
+      return map[type] || { code: 'ND', tone: 'tone-slate', label: type, role: type };
+    }
+
+    _defaultConfig(type) {
+      if (type === 'agent') return { model: this.availableModels[0] || 'llama3.2:3b', temperature: 0.2, max_tokens: 384, system_prompt: 'Answer accurately and ground responses in connected context.' };
+      if (type === 'rag') return { dataset: 'data/sovereign.db', top_k: 4 };
+      if (type === 'system_prompt') return { system_prompt: 'Respond concisely with factual clinical evidence.' };
+      if (type === 'guardrail') return { mode: 'auto', enforce: true };
+      return {};
     }
 
     start() {
-      if (!this.el.graphFlow) return;
+      if (!this.el.nodesLayer) return;
+
+      // Tabs
+      this.el.tabs.forEach((btn) => {
+        btn.addEventListener('click', () => this.switchTab(btn.dataset.abTab));
+      });
+
+      // Top toolbar
+      this.el.flowName?.addEventListener('input', (e) => { this.flow.name = e.target.value; });
+      this.el.saveBtn?.addEventListener('click', () => this.saveFlow());
+      this.el.validateBtn?.addEventListener('click', () => this.validateFlow());
+      this.el.autoLayoutBtn?.addEventListener('click', () => this.autoLayout());
       this.el.ingestBtn?.addEventListener('click', () => this.triggerIngest());
-      this.el.refreshTracesBtn?.addEventListener('click', () => this.loadTraces(this.selectedTraceId));
-      this.el.copyGoldenBtn?.addEventListener('click', () => this.copyGolden());
-      this.el.toggleJsonBtn?.addEventListener('click', () => this.toggleRawJson());
-      this.el.niClose?.addEventListener('click', () => this.closeInspector());
-      this.el.askWorkspaceBtn?.addEventListener('click', () => {
-        app.chainMode = true;
-        localStorage.setItem('chimera_ws_chain_mode_v1', '1');
-        if (app.view.el.wsChainToggleBtn) {
-          app.view.el.wsChainToggleBtn.classList.add('is-active');
-          app.view.el.wsChainToggleBtn.setAttribute('aria-pressed', 'true');
+
+      // Palette search & drag-to-canvas
+      this.el.paletteSearch?.addEventListener('input', (e) => {
+        const q = e.target.value.trim().toLowerCase();
+        this.el.paletteList?.querySelectorAll('.ab-pal-item').forEach((item) => {
+          const match = !q || item.textContent.toLowerCase().includes(q);
+          item.classList.toggle('hidden', !match);
+        });
+      });
+      this.el.paletteList?.querySelectorAll('.ab-pal-item').forEach((item) => {
+        item.addEventListener('dragstart', (e) => {
+          e.dataTransfer.setData('text/plain', item.dataset.nodeType || 'agent');
+        });
+        item.addEventListener('dblclick', () => {
+          this.addNode(item.dataset.nodeType || 'agent', 240 + Math.random() * 140, 120 + Math.random() * 120);
+        });
+      });
+
+      // Drop onto dot-grid canvas
+      this.el.canvasWrap?.addEventListener('dragover', (e) => e.preventDefault());
+      this.el.canvasWrap?.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const type = e.dataTransfer.getData('text/plain');
+        if (!type) return;
+        const rect = this.el.nodesLayer.getBoundingClientRect();
+        const x = Math.max(16, Math.round(e.clientX - rect.left - 110));
+        const y = Math.max(16, Math.round(e.clientY - rect.top - 36));
+        this.addNode(type, x, y);
+      });
+
+      // Pointer drag for moving nodes and wiring ports
+      window.addEventListener('pointermove', (e) => this._onPointerMove(e));
+      window.addEventListener('pointerup', (e) => this._onPointerUp(e));
+
+      // Playground controls
+      this.el.playRunBtn?.addEventListener('click', () => this.runFlow());
+      this.el.playStopBtn?.addEventListener('click', () => this.stopFlow());
+      this.el.playInput?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          this.runFlow();
         }
-        app.activeView = 'workspace';
-        app.view.showView('workspace');
-        app.view.el.wsInput?.focus();
       });
-      this.el.graphFlow.querySelectorAll('.pharma-graph-node').forEach((btn) => {
-        btn.addEventListener('click', () => this.inspectNode(btn.dataset.node));
+      this.el.playMessages?.addEventListener('click', (e) => {
+        const qp = e.target.closest('.ab-quick-prompt');
+        if (qp && this.el.playInput) {
+          this.el.playInput.value = qp.dataset.prompt || '';
+          this.runFlow();
+        }
       });
-      [this.el.modelA, this.el.modelB, this.el.modelC].forEach((sel) => {
-        sel?.addEventListener('change', () => this._saveChainSelection());
-      });
+
       this.refresh();
     }
 
-    _badgeClass(status) {
-      if (status === 'HARD_BLOCK' || status === 'bad' || status === 'error') return 'badge bad';
-      if (status === 'ESCALATE' || status === 'warn') return 'badge warn';
-      if (status === 'PASS' || status === 'ok') return 'badge ok';
-      return 'badge neutral';
-    }
-
-    _bannerTone(status) {
-      if (status === 'HARD_BLOCK' || status === 'bad' || status === 'error') return 'is-bad';
-      if (status === 'ESCALATE' || status === 'warn') return 'is-warn';
-      if (status === 'PASS' || status === 'ok') return 'is-ok';
-      return 'is-idle';
-    }
-
-    _humanLabel(val) {
-      return String(val || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-    }
-
-    _makeDot(label, tone) {
-      const span = document.createElement('span');
-      span.className = `pharma-meta-dot is-${tone}`;
-      span.textContent = label;
-      return span;
-    }
-
-    _makePill(label, cls) {
-      const span = document.createElement('span');
-      span.className = cls;
-      span.textContent = label;
-      return span;
-    }
-
-    _saveChainSelection() {
-      const cfg = {
-        model_a: this.el.modelA?.value || 'llama3.2:3b',
-        model_b: this.el.modelB?.value || 'llama3.2:3b',
-        model_c: this.el.modelC?.value || 'llama3.2:3b',
-      };
-      localStorage.setItem('chimera_pharma_chain_v1', JSON.stringify(cfg));
-      if (this.el.chainSummary) {
-        this.el.chainSummary.textContent = (cfg.model_a === cfg.model_b && cfg.model_b === cfg.model_c)
-          ? `${cfg.model_a} (fast hot-RAM)`
-          : `${cfg.model_a} → ${cfg.model_b} → ${cfg.model_c}`;
-      }
-    }
-
-    toggleRawJson() {
-      if (!this.el.goldenJson) return;
-      const isHidden = this.el.goldenJson.classList.toggle('hidden');
-      this.el.copyGoldenBtn?.classList.toggle('hidden', isHidden);
-      if (this.el.toggleJsonBtn) this.el.toggleJsonBtn.textContent = isHidden ? 'Raw JSON' : 'Hide JSON';
-    }
-
-    closeInspector() {
-      this.selectedNode = null;
-      this.el.nodeInspector?.classList.add('hidden');
-      this.el.graphFlow?.querySelectorAll('.pharma-graph-node').forEach((n) => n.classList.remove('is-selected'));
-    }
-
-    inspectNode(nodeName) {
-      if (!nodeName || !this.el.nodeInspector) return;
-      if (this.selectedNode === nodeName && !this.el.nodeInspector.classList.contains('hidden')) {
-        this.closeInspector();
-        return;
-      }
-      this.selectedNode = nodeName;
-      this.el.graphFlow?.querySelectorAll('.pharma-graph-node').forEach((n) => {
-        n.classList.toggle('is-selected', n.dataset.node === nodeName);
-      });
-      const span = this.nodeSpans[nodeName];
-      if (this.el.niTitle) {
-        this.el.niTitle.textContent = span
-          ? `${span.label} · ${span.model} · ${((span.latency_ms || 0) / 1000).toFixed(1)}s`
-          : `${this._humanLabel(nodeName)} · No trace loaded`;
-      }
-      if (this.el.niJson) {
-        this.el.niJson.textContent = span
-          ? JSON.stringify(span.output, null, 2)
-          : 'Turn on Chain Mode in AI Workspace and ask a question to populate this graph.';
-      }
-      this.el.nodeInspector.classList.remove('hidden');
+    switchTab(tabName) {
+      this.el.tabs.forEach((btn) => btn.classList.toggle('active', btn.dataset.abTab === tabName));
+      Object.entries(this.el.panes).forEach(([k, pane]) => pane?.classList.toggle('hidden', k !== tabName));
+      if (tabName === 'traces') this.loadTraces(this.selectedTraceId);
     }
 
     async refresh() {
       try {
-        const res = await fetch('/api/pharma/status');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        this._renderStatus(data);
-        this._populateModels(data.available_models || [], data.default_models || {});
-      } catch (err) {
-        if (this.el.statusPills) {
-          this.el.statusPills.replaceChildren(this._makeDot(`Offline (${err.message})`, 'bad'));
+        const [statusRes, flowsRes] = await Promise.all([
+          fetch('/api/pharma/status'),
+          fetch('/api/pharma/flows'),
+        ]);
+        if (statusRes.ok) {
+          const st = await statusRes.json();
+          if (st.available_models?.length) this.availableModels = st.available_models;
+          const ds = st.dataset || {};
+          if (this.el.datasetNote) {
+            this.el.datasetNote.textContent = ds.record_count > 0
+              ? `${Number(ds.record_count).toLocaleString()} trials · ${Number(ds.embedding_count || 0).toLocaleString()} vectors`
+              : '0 CSV rows';
+          }
         }
+        if (flowsRes.ok) {
+          const fl = await flowsRes.json();
+          if (fl.flows?.length) {
+            this.flow = fl.flows[0];
+          }
+        }
+      } catch {
+        // Keep current graph on transient error.
       }
-      await this.loadTraces(this.selectedTraceId);
+      if (this.el.flowName) this.el.flowName.value = this.flow.name || 'Pharma RAG Agent';
+      this.renderCanvas();
+      this.renderSettings();
+      await this.loadTraces();
     }
 
-    _renderStatus(data) {
-      const sdk = data.sdk || {};
-      const ds = data.dataset || {};
-      if (this.el.statusPills) {
-        this.el.statusPills.replaceChildren(
-          this._makeDot(sdk.langchain && sdk.langgraph ? 'LangGraph Ready' : 'SDK Missing', sdk.langchain && sdk.langgraph ? 'ok' : 'bad'),
-          this._makeDot(sdk.langfuse_configured ? 'Langfuse Connected' : 'Local SQLite Traces', sdk.langfuse_configured ? 'ok' : 'info')
-        );
-      }
-      if (this.el.datasetNote) {
-        this.el.datasetNote.textContent = ds.record_count > 0
-          ? `${Number(ds.record_count).toLocaleString()} trials · ${Number(ds.embedding_count || 0).toLocaleString()} vectors`
-          : 'No CSV loaded yet';
-      }
-      if (this.el.gnMeta.retrieve_evidence && ds.embedding_count > 0 && !this.nodeSpans.retrieve_evidence) {
-        this.el.gnMeta.retrieve_evidence.textContent = `${Number(ds.embedding_count).toLocaleString()} vectors`;
+    addNode(type, x, y) {
+      const meta = this._typeMeta(type);
+      const id = `n_${type}_${Date.now().toString(36).slice(-4)}`;
+      this.flow.nodes.push({ id, type, label: meta.label, x, y, config: this._defaultConfig(type) });
+      this.selectedNodeId = id;
+      this.renderCanvas();
+      this.renderSettings();
+      this.switchTab('settings');
+    }
+
+    deleteNode(nodeId) {
+      this.flow.nodes = this.flow.nodes.filter((n) => n.id !== nodeId);
+      this.flow.edges = this.flow.edges.filter((e) => e.source !== nodeId && e.target !== nodeId);
+      if (this.selectedNodeId === nodeId) this.selectedNodeId = null;
+      this.renderCanvas();
+      this.renderSettings();
+    }
+
+    _updateCounts() {
+      if (this.el.counts) {
+        this.el.counts.textContent = `${this.flow.nodes.length} nodes, ${this.flow.edges.length} connections`;
       }
     }
 
-    _populateModels(models, defaults) {
-      const list = models.length ? models : ['llama3.2:3b', 'deepseek-r1:1.5b', 'qwen3.5:4b'];
-      let saved = {};
-      try { saved = JSON.parse(localStorage.getItem('chimera_pharma_chain_v1') || '{}'); } catch { saved = {}; }
-      const targets = [
-        [this.el.modelA, saved.model_a || defaults.model_a || list[0]],
-        [this.el.modelB, saved.model_b || defaults.model_b || list[0]],
-        [this.el.modelC, saved.model_c || defaults.model_c || list[0]],
-      ];
-      for (const [select, preferred] of targets) {
-        if (!select) continue;
-        select.replaceChildren();
-        for (const name of list) {
-          const opt = document.createElement('option');
-          opt.value = name;
-          opt.textContent = name;
-          select.appendChild(opt);
+    renderCanvas() {
+      if (!this.el.nodesLayer) return;
+      this.el.nodesLayer.replaceChildren();
+      this._updateCounts();
+
+      for (const node of this.flow.nodes) {
+        const meta = this._typeMeta(node.type);
+        const card = document.createElement('div');
+        const stateCls = this.nodeStates[node.id] ? ` is-${this.nodeStates[node.id]}` : '';
+        card.className = `ab-node${this.selectedNodeId === node.id ? ' is-selected' : ''}${stateCls}`;
+        card.dataset.nodeId = node.id;
+        card.style.left = `${node.x}px`;
+        card.style.top = `${node.y}px`;
+
+        const head = document.createElement('div');
+        head.className = 'ab-node-head';
+        const icon = document.createElement('span');
+        icon.className = `ab-pal-icon ${meta.tone}`;
+        icon.textContent = meta.code;
+        const textWrap = document.createElement('div');
+        textWrap.style.minWidth = '0';
+        const title = document.createElement('div');
+        title.className = 'ab-node-title';
+        title.textContent = node.label || meta.label;
+        const sub = document.createElement('div');
+        sub.className = 'ab-node-type';
+        sub.textContent = meta.role;
+        textWrap.append(title, sub);
+        head.append(icon, textWrap);
+
+        const body = document.createElement('div');
+        body.className = 'ab-node-body';
+        const cfg = node.config || {};
+        const addKv = (k, v) => {
+          const row = document.createElement('div');
+          row.className = 'ab-node-kv';
+          const ks = document.createElement('span');
+          ks.textContent = k;
+          const vs = document.createElement('span');
+          vs.textContent = String(v);
+          row.append(ks, vs);
+          body.appendChild(row);
+        };
+        if (node.type === 'agent') {
+          addKv('Model', cfg.model || 'llama3.2:3b');
+          addKv('Temp', cfg.temperature ?? 0.2);
+        } else if (node.type === 'rag') {
+          addKv('Source', 'sovereign.db');
+          addKv('Top-K', cfg.top_k ?? 4);
+        } else if (node.type === 'guardrail') {
+          addKv('Policy', 'Break-Stop');
+          addKv('Mode', cfg.mode || 'auto');
+        } else if (node.type === 'system_prompt') {
+          const p = document.createElement('div');
+          p.textContent = (cfg.system_prompt || '').slice(0, 56) || 'Reusable prompt';
+          body.appendChild(p);
+        } else if (node.type === 'input') {
+          const p = document.createElement('div');
+          p.textContent = 'Receives prompt from Playground or Workspace.';
+          body.appendChild(p);
+        } else if (node.type === 'output') {
+          const p = document.createElement('div');
+          p.textContent = 'Grounded answer returns here.';
+          body.appendChild(p);
+        } else {
+          const p = document.createElement('div');
+          p.textContent = 'Routes branch automatically.';
+          body.appendChild(p);
         }
-        select.value = list.includes(preferred) ? preferred : list[0];
+
+        const portIn = document.createElement('div');
+        portIn.className = 'ab-port ab-port-in';
+        portIn.dataset.portNode = node.id;
+        portIn.dataset.portDir = 'in';
+        portIn.title = 'Connect input here';
+
+        const portOut = document.createElement('div');
+        portOut.className = 'ab-port ab-port-out';
+        portOut.dataset.portNode = node.id;
+        portOut.dataset.portDir = 'out';
+        portOut.title = 'Drag to connect output';
+
+        portOut.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          this.connectingFrom = { nodeId: node.id, x: e.clientX, y: e.clientY };
+        });
+
+        card.addEventListener('pointerdown', (e) => {
+          if (e.target.classList.contains('ab-port')) return;
+          this.selectedNodeId = node.id;
+          this.draggingNode = {
+            nodeId: node.id,
+            startX: e.clientX,
+            startY: e.clientY,
+            origX: node.x,
+            origY: node.y,
+            moved: false,
+          };
+          this.el.nodesLayer.querySelectorAll('.ab-node').forEach((n) => n.classList.toggle('is-selected', n.dataset.nodeId === node.id));
+          this.renderSettings();
+        });
+
+        card.append(head, body, portIn, portOut);
+        this.el.nodesLayer.appendChild(card);
       }
-      this._saveChainSelection();
+
+      this.renderEdges();
     }
 
-    _displayTrace(item) {
-      if (!item) return;
-      this.selectedTraceId = item.trace_id;
-      this.nodeSpans = {};
-      this.closeInspector();
-      this.el.graphFlow?.querySelectorAll('.pharma-graph-node').forEach((n) => n.classList.remove('is-running', 'is-ok', 'is-warn', 'is-bad'));
-      this.el.graphFlow?.querySelectorAll('.pharma-graph-edge').forEach((e) => e.classList.remove('is-active', 'is-ok', 'is-warn', 'is-bad'));
+    renderEdges(tempPointer = null) {
+      if (!this.el.edgesSvg) return;
+      const svgNS = 'http://www.w3.org/2000/svg';
+      this.el.edgesSvg.replaceChildren();
+      const layerRect = this.el.nodesLayer.getBoundingClientRect();
 
-      (item.spans || []).forEach((span) => {
-        this.nodeSpans[span.node] = span;
-        const status = span.status || 'ok';
-        const nodeEl = this.el.graphFlow?.querySelector(`[data-node="${span.node}"]`);
-        if (nodeEl) nodeEl.classList.add(`is-${status}`);
-        const sec = ((span.latency_ms || 0) / 1000).toFixed(1);
-        if (this.el.gnMeta[span.node]) {
-          this.el.gnMeta[span.node].textContent = span.node === 'retrieve_evidence'
-            ? `${span.output?.hits || 0} hits · ${sec}s`
-            : `${span.model} · ${sec}s`;
+      const getPortCenter = (nodeId, dir) => {
+        const el = this.el.nodesLayer.querySelector(`[data-node-id="${nodeId}"] .ab-port-${dir}`);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.left - layerRect.left + r.width / 2, y: r.top - layerRect.top + r.height / 2 };
+      };
+
+      for (const edge of this.flow.edges) {
+        const p1 = getPortCenter(edge.source, 'out');
+        const p2 = getPortCenter(edge.target, 'in');
+        if (!p1 || !p2) continue;
+        const dx = Math.max(48, Math.abs(p2.x - p1.x) * 0.5);
+        const pathEl = document.createElementNS(svgNS, 'path');
+        pathEl.setAttribute('d', `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`);
+        const st = this.nodeStates[edge.target] || '';
+        pathEl.setAttribute('class', `ab-edge-path${st ? ` is-${st}` : ''}`);
+        const title = document.createElementNS(svgNS, 'title');
+        title.textContent = 'Click to disconnect';
+        pathEl.appendChild(title);
+        pathEl.addEventListener('click', () => {
+          this.flow.edges = this.flow.edges.filter((e) => e.id !== edge.id);
+          this._updateCounts();
+          this.renderEdges();
+        });
+        this.el.edgesSvg.appendChild(pathEl);
+      }
+
+      if (this.connectingFrom && tempPointer) {
+        const p1 = getPortCenter(this.connectingFrom.nodeId, 'out');
+        if (p1) {
+          const x2 = tempPointer.x - layerRect.left;
+          const y2 = tempPointer.y - layerRect.top;
+          const dx = Math.max(40, Math.abs(x2 - p1.x) * 0.5);
+          const temp = document.createElementNS(svgNS, 'path');
+          temp.setAttribute('d', `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${x2 - dx} ${y2}, ${x2} ${y2}`);
+          temp.setAttribute('class', 'ab-edge-path is-temp');
+          this.el.edgesSvg.appendChild(temp);
         }
-        const idx = this.nodeOrder.indexOf(span.node);
-        if (idx >= 0 && idx < 3) {
-          const edge = this.el.graphFlow?.querySelector(`[data-edge="${idx + 1}"]`);
-          if (edge) edge.classList.add(`is-${status}`);
-        }
-      });
-
-      if (this.el.selectedPromptWrap && this.el.selectedPrompt) {
-        this.el.selectedPrompt.textContent = item.input_preview || '';
-        this.el.selectedPromptWrap.classList.toggle('hidden', !item.input_preview);
       }
-
-      const g = item.golden_output || {};
-      const status = item.break_stop_status || g.break_stop_status || 'PASS';
-      if (this.el.decisionBanner) this.el.decisionBanner.className = `pharma-decision-banner ${this._bannerTone(status)}`;
-      if (this.el.decisionKicker) this.el.decisionKicker.textContent = item.use_case_label || this._humanLabel(item.use_case_id);
-      if (this.el.overallBadge) {
-        this.el.overallBadge.className = this._badgeClass(status);
-        this.el.overallBadge.textContent = status.replace('_', ' ');
-      }
-
-      let headline = 'Completed';
-      const tiles = [];
-      if (g.use_case === 'adverse_event_triage') {
-        headline = `${this._humanLabel(g.event_classification)} · ${this._humanLabel(g.regulatory_reporting)}`;
-        tiles.push(['Drug / Product', g.extracted_drug || 'Unspecified']);
-        tiles.push(['Reporting', this._humanLabel(g.regulatory_reporting)]);
-        tiles.push(['Symptoms', (g.symptoms || []).join(', ') || 'None extracted']);
-        tiles.push(['Triggers', (g.seriousness_triggers || []).map((t) => this._humanLabel(t)).join(', ') || 'None (non-serious)']);
-      } else if (g.use_case === 'mlr_compliance') {
-        headline = `${this._humanLabel(g.compliance)} (Risk ${g.risk_score ?? 0}/2)`;
-        tiles.push(['Drug / Product', g.extracted_drug || 'Unspecified']);
-        tiles.push(['Risk Score', `${g.risk_score ?? 0} / 2`]);
-        tiles.push(['Flagged Phrases', (g.flagged_phrases || []).join(', ') || 'None']);
-        tiles.push(['Action', g.recommended_action || 'Standard review']);
-      } else if (g.use_case === 'protocol_deviation') {
-        headline = `${this._humanLabel(g.deviation_category)} · ${this._humanLabel(g.required_capa)}`;
-        tiles.push(['Site', g.site_reference || 'Unspecified']);
-        tiles.push(['Delay', g.detected_delay || 'Not specified']);
-        tiles.push(['CAPA', this._humanLabel(g.required_capa)]);
-        tiles.push(['Endpoint', g.compromised_endpoint || 'None identified']);
-      } else {
-        headline = `Route to ${this._humanLabel(g.department)} (Urgency ${g.urgency_score ?? 1}/2)`;
-        tiles.push(['Drug / Product', g.extracted_drug || 'Unspecified']);
-        tiles.push(['Department', this._humanLabel(g.department)]);
-        tiles.push(['Urgency', `${g.urgency_score ?? 1} / 2`]);
-        tiles.push(['Risk Factors', (g.key_risk_factors || []).map((t) => this._humanLabel(t)).join(', ') || 'Routine']);
-      }
-      if (this.el.decisionTitle) this.el.decisionTitle.textContent = headline;
-      if (this.el.factsGrid) {
-        this.el.factsGrid.replaceChildren();
-        for (const [lbl, val] of tiles) {
-          const tile = document.createElement('div');
-          tile.className = 'pharma-fact-tile';
-          const l = document.createElement('div');
-          l.className = 'pharma-fact-label';
-          l.textContent = lbl;
-          const v = document.createElement('div');
-          v.className = 'pharma-fact-value';
-          v.textContent = String(val);
-          tile.append(l, v);
-          this.el.factsGrid.appendChild(tile);
-        }
-        this.el.factsGrid.classList.remove('hidden');
-      }
-      if (this.el.goldenJson) this.el.goldenJson.textContent = JSON.stringify(g, null, 2);
-      if (this.el.citationsSub) this.el.citationsSub.textContent = `${item.trace_id} · ${((item.total_latency_ms || 0) / 1000).toFixed(1)}s`;
-      this._renderCitations(item.citations || []);
     }
 
-    _renderCitations(citations) {
-      if (!this.el.citationsStrip || !this.el.citationsList) return;
-      this.el.citationsList.replaceChildren();
-      if (!citations.length) {
-        this.el.citationsStrip.classList.add('hidden');
+    _onPointerMove(e) {
+      if (this.draggingNode) {
+        const node = this.flow.nodes.find((n) => n.id === this.draggingNode.nodeId);
+        if (!node) return;
+        const dx = e.clientX - this.draggingNode.startX;
+        const dy = e.clientY - this.draggingNode.startY;
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) this.draggingNode.moved = true;
+        node.x = Math.max(8, Math.round(this.draggingNode.origX + dx));
+        node.y = Math.max(8, Math.round(this.draggingNode.origY + dy));
+        const card = this.el.nodesLayer?.querySelector(`[data-node-id="${node.id}"]`);
+        if (card) {
+          card.style.left = `${node.x}px`;
+          card.style.top = `${node.y}px`;
+        }
+        this.renderEdges();
+      } else if (this.connectingFrom) {
+        this.renderEdges({ x: e.clientX, y: e.clientY });
+      }
+    }
+
+    _onPointerUp(e) {
+      if (this.connectingFrom) {
+        const targetEl = document.elementFromPoint(e.clientX, e.clientY);
+        const port = targetEl?.closest?.('.ab-port-in');
+        const targetId = port?.dataset?.portNode;
+        const sourceId = this.connectingFrom.nodeId;
+        if (targetId && targetId !== sourceId) {
+          const exists = this.flow.edges.some((ed) => ed.source === sourceId && ed.target === targetId);
+          if (!exists) {
+            this.flow.edges.push({ id: `e_${Date.now().toString(36)}`, source: sourceId, target: targetId });
+            this._updateCounts();
+          }
+        }
+        this.connectingFrom = null;
+        this.renderEdges();
+      }
+      if (this.draggingNode) {
+        const wasClick = !this.draggingNode.moved;
+        this.draggingNode = null;
+        if (wasClick) this.switchTab('settings');
+      }
+    }
+
+    renderSettings() {
+      const box = this.el.settingsBody;
+      if (!box) return;
+      const node = this.flow.nodes.find((n) => n.id === this.selectedNodeId);
+      if (!node) {
+        box.replaceChildren();
+        const empty = document.createElement('div');
+        empty.className = 'ab-play-empty-sub';
+        empty.style.padding = '24px 6px';
+        empty.style.textAlign = 'center';
+        empty.textContent = 'Click any node on the canvas to configure its model, prompt, or parameters.';
+        box.appendChild(empty);
         return;
       }
-      if (this.el.citationsHead) this.el.citationsHead.textContent = `Matched Clinical Trials (${citations.length})`;
-      for (const c of citations) {
-        const row = document.createElement('div');
-        row.className = 'pharma-cs-item';
-        const left = document.createElement('div');
-        left.style.minWidth = '0';
-        const title = document.createElement('div');
-        title.className = 'pharma-cs-title';
-        title.textContent = `${c.nct_id || 'N/A'} · ${c.sponsor || 'Sponsor N/A'} · ${c.phase || 'Phase N/A'}`;
-        const meta = document.createElement('div');
-        meta.className = 'pharma-cs-meta';
-        meta.textContent = `${c.condition ? `${c.condition} — ` : ''}${(c.title || '').slice(0, 120)}`;
-        left.append(title, meta);
-        const badge = this._makePill(
-          c.score !== null && c.score !== undefined ? `sim ${c.score}` : (c.status || 'match'),
-          'badge neutral'
-        );
-        row.append(left, badge);
-        this.el.citationsList.appendChild(row);
+
+      box.replaceChildren();
+      const mkField = (labelText, inputEl) => {
+        const wrap = document.createElement('div');
+        wrap.className = 'field';
+        wrap.style.marginBottom = '0';
+        const lbl = document.createElement('label');
+        lbl.textContent = labelText;
+        wrap.append(lbl, inputEl);
+        return wrap;
+      };
+
+      const nameIn = document.createElement('input');
+      nameIn.type = 'text';
+      nameIn.value = node.label || '';
+      nameIn.addEventListener('input', (e) => {
+        node.label = e.target.value;
+        const titleEl = this.el.nodesLayer?.querySelector(`[data-node-id="${node.id}"] .ab-node-title`);
+        if (titleEl) titleEl.textContent = node.label;
+      });
+      box.appendChild(mkField('Node Label', nameIn));
+
+      node.config = node.config || {};
+      if (node.type === 'agent') {
+        const sel = document.createElement('select');
+        this.availableModels.forEach((m) => {
+          const opt = document.createElement('option');
+          opt.value = m;
+          opt.textContent = m;
+          sel.appendChild(opt);
+        });
+        sel.value = node.config.model || this.availableModels[0];
+        sel.addEventListener('change', (e) => {
+          node.config.model = e.target.value;
+          this.renderCanvas();
+        });
+        box.appendChild(mkField('Local Ollama Model', sel));
+
+        const temp = document.createElement('input');
+        temp.type = 'number';
+        temp.step = '0.1';
+        temp.min = '0';
+        temp.max = '1.5';
+        temp.value = String(node.config.temperature ?? 0.2);
+        temp.addEventListener('input', (e) => {
+          node.config.temperature = parseFloat(e.target.value) || 0.2;
+        });
+        box.appendChild(mkField('Temperature', temp));
+
+        const maxTok = document.createElement('input');
+        maxTok.type = 'number';
+        maxTok.min = '64';
+        maxTok.max = '1024';
+        maxTok.value = String(node.config.max_tokens ?? 384);
+        maxTok.addEventListener('input', (e) => {
+          node.config.max_tokens = parseInt(e.target.value, 10) || 384;
+        });
+        box.appendChild(mkField('Max Tokens', maxTok));
+
+        const sys = document.createElement('textarea');
+        sys.rows = 4;
+        sys.value = node.config.system_prompt || '';
+        sys.addEventListener('input', (e) => { node.config.system_prompt = e.target.value; });
+        box.appendChild(mkField('System Prompt', sys));
+      } else if (node.type === 'rag') {
+        const topK = document.createElement('input');
+        topK.type = 'number';
+        topK.min = '1';
+        topK.max = '10';
+        topK.value = String(node.config.top_k ?? 4);
+        topK.addEventListener('input', (e) => {
+          node.config.top_k = Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 4));
+          this.renderCanvas();
+        });
+        box.appendChild(mkField('Top-K Passages (data/sovereign.db)', topK));
+      } else if (node.type === 'system_prompt') {
+        const sys = document.createElement('textarea');
+        sys.rows = 5;
+        sys.value = node.config.system_prompt || '';
+        sys.addEventListener('input', (e) => { node.config.system_prompt = e.target.value; });
+        box.appendChild(mkField('Prompt Instructions', sys));
+      } else if (node.type === 'guardrail') {
+        const mode = document.createElement('select');
+        [['auto', 'Auto-detect'], ['adverse_event_triage', 'Adverse Event Safety'], ['mir_routing', 'MIR Interaction Check'], ['mlr_compliance', 'MLR Compliance'], ['protocol_deviation', 'Protocol Deviation']].forEach(([v, lbl]) => {
+          const opt = document.createElement('option');
+          opt.value = v;
+          opt.textContent = lbl;
+          mode.appendChild(opt);
+        });
+        mode.value = node.config.mode || 'auto';
+        mode.addEventListener('change', (e) => {
+          node.config.mode = e.target.value;
+          this.renderCanvas();
+        });
+        box.appendChild(mkField('Guardrail Policy Mode', mode));
       }
-      this.el.citationsStrip.classList.remove('hidden');
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-secondary btn-sm';
+      delBtn.style.marginTop = '8px';
+      delBtn.style.color = '#dc2626';
+      delBtn.textContent = 'Delete Node';
+      delBtn.addEventListener('click', () => this.deleteNode(node.id));
+      box.appendChild(delBtn);
     }
 
-    async openTrace(traceId) {
-      await this.loadTraces(traceId);
+    async validateFlow() {
+      try {
+        const res = await fetch('/api/pharma/flows/validate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.flow),
+        });
+        const data = await res.json();
+        if (data.valid) {
+          app.view.toast(`Valid DAG · ${data.waves.length} parallel wave(s)`);
+        } else {
+          app.view.toast(`Invalid: ${(data.errors || []).join('; ')}`);
+        }
+        return data;
+      } catch (err) {
+        app.view.toast(`Validate error: ${err.message}`);
+        return null;
+      }
+    }
+
+    async autoLayout() {
+      const val = await this.validateFlow();
+      if (!val || !val.valid || !val.waves?.length) return;
+      val.waves.forEach((waveIds, wIdx) => {
+        waveIds.forEach((nid, rIdx) => {
+          const n = this.flow.nodes.find((x) => x.id === nid);
+          if (n) {
+            n.x = 56 + wIdx * 280;
+            n.y = 70 + rIdx * 150;
+          }
+        });
+      });
+      this.renderCanvas();
+    }
+
+    async saveFlow() {
+      if (this.el.flowName) this.flow.name = this.el.flowName.value.trim() || 'Pharma RAG Agent';
+      try {
+        const res = await fetch('/api/pharma/flows', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.flow),
+        });
+        const data = await res.json();
+        if (data.flow) this.flow = data.flow;
+        app.view.toast(`Saved "${this.flow.name}"`);
+      } catch (err) {
+        app.view.toast(`Save failed: ${err.message}`);
+      }
     }
 
     async triggerIngest() {
@@ -4694,88 +4431,225 @@
       this.el.ingestBtn.disabled = true;
       this.el.ingestBtn.textContent = 'Indexing…';
       try {
-        const res = await fetch('/api/pharma/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        const data = await res.json();
-        if (this.el.datasetNote) this.el.datasetNote.textContent = data.ok ? 'Re-index finished' : (data.error || 'No CSV found');
+        await fetch('/api/pharma/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         await this.refresh();
-      } catch (err) {
-        if (this.el.datasetNote) this.el.datasetNote.textContent = `Error: ${err.message}`;
       } finally {
         this.el.ingestBtn.disabled = false;
         this.el.ingestBtn.textContent = 'Re-index CSV';
       }
     }
 
-    async copyGolden() {
-      const txt = this.el.goldenJson?.textContent || '';
-      if (!txt) return;
-      try {
-        await navigator.clipboard.writeText(txt);
-        const old = this.el.copyGoldenBtn.textContent;
-        this.el.copyGoldenBtn.textContent = 'Copied';
-        setTimeout(() => { this.el.copyGoldenBtn.textContent = old; }, 1200);
-      } catch {
-        // Ignore clipboard errors in restricted contexts.
+    _appendPlayMsg(role, text) {
+      if (!this.el.playMessages) return null;
+      const empty = this.el.playMessages.querySelector('.ab-play-empty');
+      if (empty) empty.remove();
+      const div = document.createElement('div');
+      div.className = `ab-play-msg ${role === 'user' ? 'is-user' : 'is-ai'}`;
+      div.textContent = text;
+      this.el.playMessages.appendChild(div);
+      this.el.playMessages.scrollTop = this.el.playMessages.scrollHeight;
+      return div;
+    }
+
+    stopFlow() {
+      if (this.abortController) {
+        this.abortController.abort();
+        this.abortController = null;
       }
     }
 
-    async loadTraces(focusTraceId = null) {
-      if (!this.el.tracesBody) return;
+    async runFlow() {
+      if (this.running) return;
+      const prompt = (this.el.playInput?.value || '').trim();
+      if (!prompt) return;
+      this.el.playInput.value = '';
+      this._appendPlayMsg('user', prompt);
+      const aiMsg = this._appendPlayMsg('ai', 'Starting parallel flow…');
+
+      this.running = true;
+      this.abortController = new AbortController();
+      this.nodeStates = {};
+      this.renderCanvas();
+      this.el.playRunBtn.disabled = true;
+      this.el.playStopBtn?.classList.remove('hidden');
+      const started = Date.now();
+      this.timerHandle = setInterval(() => {
+        if (this.el.playStatus) this.el.playStatus.textContent = `Running… ${Math.floor((Date.now() - started) / 1000)}s`;
+      }, 1000);
+
       try {
-        const res = await fetch('/api/pharma/traces?limit=20');
+        const res = await fetch('/api/pharma/flows/run/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ input: prompt, graph: this.flow }),
+          signal: this.abortController.signal,
+        });
+        if (!res.ok || !res.body) {
+          const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+          throw new Error(err.error || `HTTP ${res.status}`);
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() || '';
+          for (const frame of frames) {
+            const evLine = frame.split('\n').find((l) => l.startsWith('event:'));
+            const dLine = frame.split('\n').find((l) => l.startsWith('data:'));
+            if (!evLine || !dLine) continue;
+            const evName = evLine.slice(6).trim();
+            const evData = JSON.parse(dLine.slice(5).trim());
+            if (evName === 'node_start') {
+              this.nodeStates[evData.node_id] = 'running';
+              this.renderCanvas();
+            } else if (evName === 'node_done') {
+              this.nodeStates[evData.node_id] = evData.status || 'ok';
+              this.renderCanvas();
+            } else if (evName === 'done' && evData.trace) {
+              if (aiMsg) aiMsg.textContent = evData.answer_text || `Completed (${evData.trace.break_stop_status})`;
+              if (this.el.playStatus) this.el.playStatus.textContent = `Done · ${((evData.trace.total_latency_ms || 0) / 1000).toFixed(1)}s`;
+              await this.loadTraces(evData.trace.trace_id);
+            } else if (evName === 'error') {
+              throw new Error(evData.error || 'Flow error');
+            }
+          }
+        }
+      } catch (err) {
+        if (aiMsg) aiMsg.textContent = err.name === 'AbortError' ? 'Stopped.' : `Error: ${err.message}`;
+        if (this.el.playStatus) this.el.playStatus.textContent = err.name === 'AbortError' ? 'Cancelled' : 'Error';
+      } finally {
+        clearInterval(this.timerHandle);
+        this.timerHandle = null;
+        this.running = false;
+        this.abortController = null;
+        this.el.playRunBtn.disabled = false;
+        this.el.playStopBtn?.classList.add('hidden');
+      }
+    }
+
+    async openTrace(traceId) {
+      this.switchTab('traces');
+      await this.loadTraces(traceId);
+    }
+
+    async loadTraces(focusId = null) {
+      try {
+        const res = await fetch('/api/pharma/traces?limit=25');
         if (!res.ok) return;
         const data = await res.json();
         this.traces = data.traces || [];
-        this._renderTraces();
-        if (this.traces.length) {
-          const target = (focusTraceId && this.traces.find((t) => t.trace_id === focusTraceId)) || this.traces[0];
-          this._displayTrace(target);
-        }
+        this._renderObservability(focusId);
       } catch {
-        // Keep existing trace view on transient failure.
+        // Keep last traces on transient error.
       }
     }
 
-    _renderTraces() {
-      if (!this.el.tracesBody) return;
-      this.el.tracesBody.replaceChildren();
-      if (!this.traces.length) {
-        const tr = document.createElement('tr');
-        const td = document.createElement('td');
-        td.colSpan = 5;
-        td.className = 'card-sub';
-        td.textContent = 'No chained runs yet. Turn on Chain Mode in AI Workspace and send a question.';
-        tr.appendChild(td);
-        this.el.tracesBody.appendChild(tr);
+    _renderObservability(focusId = null) {
+      const total = this.traces.length;
+      if (this.el.kpiRuns) this.el.kpiRuns.textContent = String(total);
+      if (this.el.kpiLatency) {
+        if (total) {
+          const avg = this.traces.reduce((s, t) => s + (t.total_latency_ms || 0), 0) / total;
+          this.el.kpiLatency.textContent = `${(avg / 1000).toFixed(1)}s`;
+        } else this.el.kpiLatency.textContent = '—';
+      }
+      if (this.el.kpiPass) {
+        if (total) {
+          const passed = this.traces.filter((t) => t.break_stop_status === 'PASS').length;
+          this.el.kpiPass.textContent = `${Math.round((passed / total) * 100)}%`;
+        } else this.el.kpiPass.textContent = '—';
+      }
+
+      if (!this.el.tracesList) return;
+      this.el.tracesList.replaceChildren();
+      if (!total) {
+        const d = document.createElement('div');
+        d.className = 'ab-play-empty-sub';
+        d.style.padding = '16px';
+        d.style.textAlign = 'center';
+        d.textContent = 'No traces yet. Run a flow to inspect parallel span timings.';
+        this.el.tracesList.appendChild(d);
+        this.el.traceWaterfall?.classList.add('hidden');
         return;
       }
-      for (const item of this.traces) {
-        const tr = document.createElement('tr');
-        tr.className = 'pharma-trace-row';
 
-        const caseTd = document.createElement('td');
-        caseTd.textContent = this._humanLabel(item.use_case_id);
-        tr.appendChild(caseTd);
+      const activeTrace = (focusId && this.traces.find((t) => t.trace_id === focusId)) || this.traces[0];
+      this.selectedTraceId = activeTrace.trace_id;
 
-        const resTd = document.createElement('td');
-        resTd.appendChild(this._makePill(item.break_stop_status.replace('_', ' '), this._badgeClass(item.break_stop_status)));
-        tr.appendChild(resTd);
-
-        const chainTd = document.createElement('td');
-        chainTd.textContent = item.models_chain;
-        tr.appendChild(chainTd);
-
-        const timeTd = document.createElement('td');
-        timeTd.textContent = `${((item.total_latency_ms || 0) / 1000).toFixed(1)}s`;
-        tr.appendChild(timeTd);
-
-        const idTd = document.createElement('td');
-        idTd.textContent = item.trace_id;
-        tr.appendChild(idTd);
-
-        tr.addEventListener('click', () => this._displayTrace(item));
-        this.el.tracesBody.appendChild(tr);
+      for (const tr of this.traces) {
+        const item = document.createElement('div');
+        item.className = `ab-trace-item${tr.trace_id === this.selectedTraceId ? ' active' : ''}`;
+        const top = document.createElement('div');
+        top.className = 'ab-trace-item-top';
+        const nm = document.createElement('span');
+        nm.textContent = tr.use_case_label || tr.trace_id;
+        const badge = document.createElement('span');
+        badge.className = tr.break_stop_status === 'HARD_BLOCK' ? 'badge bad' : tr.break_stop_status === 'ESCALATE' ? 'badge warn' : 'badge ok';
+        badge.textContent = tr.break_stop_status.replace('_', ' ');
+        top.append(nm, badge);
+        const sub = document.createElement('div');
+        sub.className = 'ab-trace-item-sub';
+        sub.textContent = `${((tr.total_latency_ms || 0) / 1000).toFixed(1)}s · ${tr.input_preview || ''}`;
+        item.append(top, sub);
+        item.addEventListener('click', () => {
+          this.selectedTraceId = tr.trace_id;
+          this._renderWaterfall(tr);
+          this.el.tracesList.querySelectorAll('.ab-trace-item').forEach((el) => el.classList.remove('active'));
+          item.classList.add('active');
+        });
+        this.el.tracesList.appendChild(item);
       }
+
+      this._renderWaterfall(activeTrace);
+    }
+
+    _renderWaterfall(trace) {
+      const wf = this.el.traceWaterfall;
+      if (!wf || !trace) return;
+      wf.replaceChildren();
+      const spans = trace.spans || [];
+      const totalMs = Math.max(100, trace.total_latency_ms || 100);
+
+      for (const sp of spans) {
+        const row = document.createElement('div');
+        row.className = 'ab-wf-row';
+        const head = document.createElement('div');
+        head.className = 'ab-wf-head';
+        const l = document.createElement('span');
+        l.textContent = `${sp.label} (w${(sp.wave ?? 0) + 1} · ${sp.model})`;
+        const r = document.createElement('span');
+        r.textContent = `${((sp.latency_ms || 0) / 1000).toFixed(1)}s`;
+        head.append(l, r);
+
+        const track = document.createElement('div');
+        track.className = 'ab-wf-track';
+        const bar = document.createElement('div');
+        const leftPct = Math.min(95, Math.max(0, ((sp.start_offset_ms || 0) / totalMs) * 100));
+        const widthPct = Math.max(4, Math.min(100 - leftPct, ((sp.latency_ms || 0) / totalMs) * 100));
+        bar.className = `ab-wf-bar${sp.status === 'bad' ? ' is-bad' : sp.status === 'warn' ? ' is-warn' : ''}`;
+        bar.style.left = `${leftPct}%`;
+        bar.style.width = `${widthPct}%`;
+        track.appendChild(bar);
+
+        const det = document.createElement('details');
+        const sum = document.createElement('summary');
+        sum.style.fontSize = '10.5px';
+        sum.style.color = '#6b7280';
+        sum.style.cursor = 'pointer';
+        sum.textContent = 'Inspect output';
+        const pre = document.createElement('pre');
+        pre.className = 'ab-wf-json';
+        pre.textContent = JSON.stringify(sp.output, null, 2);
+        det.append(sum, pre);
+
+        row.append(head, track, det);
+        wf.appendChild(row);
+      }
+      wf.classList.remove('hidden');
     }
   }
 
@@ -4783,5 +4657,4 @@
   app.start();
   const pharmaGraphController = new ChimeraPharmaGraphController();
   pharmaGraphController.start();
-  new ChimeraSnowEffectHandler(app.view.el.snowCanvas, app.view.el.snowToggleBtn).start();
 })();

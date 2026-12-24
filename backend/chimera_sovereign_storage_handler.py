@@ -131,6 +131,14 @@ class ChimeraSovereignStorageHandler:
                     rule_flags_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS agent_flows (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    graph_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             self._conn.commit()
@@ -683,4 +691,126 @@ class ChimeraSovereignStorageHandler:
         data["citations"] = json.loads(data.pop("citations_json", "[]"))
         data["rule_flags"] = json.loads(data.pop("rule_flags_json", "[]"))
         return data
+
+    # ── Custom Drag-and-Drop Agent Flows ─────────────────────────────────────
+    @staticmethod
+    def default_starter_flow() -> dict[str, Any]:
+        """Return starter parallel DAG flow (Input + RAG -> Agent -> Guardrail -> Output)."""
+        return {
+            "id": "starter_pharma_rag",
+            "name": "Pharma RAG Agent",
+            "description": "Parallel input + local dataset retrieval feeding an Ollama agent, Break-Stop guardrail, and grounded output.",
+            "nodes": [
+                {
+                    "id": "n_input",
+                    "type": "input",
+                    "label": "Query Input",
+                    "x": 60,
+                    "y": 95,
+                    "config": {"description": "Starts with message from Playground or Workspace."},
+                },
+                {
+                    "id": "n_rag",
+                    "type": "rag",
+                    "label": "Clinical Trials RAG",
+                    "x": 60,
+                    "y": 270,
+                    "config": {"dataset": "data/sovereign.db", "top_k": 4},
+                },
+                {
+                    "id": "n_agent",
+                    "type": "agent",
+                    "label": "Pharma Analysis Agent",
+                    "x": 360,
+                    "y": 170,
+                    "config": {
+                        "model": "llama3.2:3b",
+                        "temperature": 0.2,
+                        "max_tokens": 384,
+                        "system_prompt": "You are a precise pharmaceutical research analyst. Ground your answer strictly in the retrieved clinical trial citations and user input.",
+                    },
+                },
+                {
+                    "id": "n_guard",
+                    "type": "guardrail",
+                    "label": "Break-Stop Guardrail",
+                    "x": 660,
+                    "y": 170,
+                    "config": {"mode": "auto", "enforce": True},
+                },
+                {
+                    "id": "n_output",
+                    "type": "output",
+                    "label": "Grounded Output",
+                    "x": 940,
+                    "y": 170,
+                    "config": {},
+                },
+            ],
+            "edges": [
+                {"id": "e_1", "source": "n_input", "target": "n_agent"},
+                {"id": "e_2", "source": "n_rag", "target": "n_agent"},
+                {"id": "e_3", "source": "n_agent", "target": "n_guard"},
+                {"id": "e_4", "source": "n_guard", "target": "n_output"},
+            ],
+        }
+
+    def list_agent_flows(self) -> list[dict[str, Any]]:
+        """Return saved custom flows; seeds the starter topology if empty."""
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM agent_flows ORDER BY updated_at DESC").fetchall()
+            if not rows:
+                starter = self.default_starter_flow()
+                now = utc_now_iso()
+                self._conn.execute(
+                    "INSERT INTO agent_flows (id, name, description, graph_json, updated_at) VALUES (?, ?, ?, ?, ?)",
+                    (starter["id"], starter["name"], starter["description"], json.dumps(starter), now),
+                )
+                self._conn.commit()
+                return [{**starter, "updated_at": now}]
+            results: list[dict[str, Any]] = []
+            for r in rows:
+                graph = json.loads(r["graph_json"] or "{}")
+                graph["id"] = r["id"]
+                graph["name"] = r["name"]
+                graph["description"] = r["description"]
+                graph["updated_at"] = r["updated_at"]
+                results.append(graph)
+            return results
+
+    def save_agent_flow(self, flow: dict[str, Any]) -> dict[str, Any]:
+        """Insert or update a custom drag-and-drop flow graph in SQLite."""
+        flow_id = str(flow.get("id") or "custom_flow").strip()[:64]
+        name = str(flow.get("name") or "Untitled Flow").strip()[:80]
+        desc = str(flow.get("description") or "").strip()[:240]
+        clean_graph = {
+            "id": flow_id,
+            "name": name,
+            "description": desc,
+            "nodes": flow.get("nodes") if isinstance(flow.get("nodes"), list) else [],
+            "edges": flow.get("edges") if isinstance(flow.get("edges"), list) else [],
+        }
+        now = utc_now_iso()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO agent_flows (id, name, description, graph_json, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name=excluded.name,
+                    description=excluded.description,
+                    graph_json=excluded.graph_json,
+                    updated_at=excluded.updated_at
+                """,
+                (flow_id, name, desc, json.dumps(clean_graph), now),
+            )
+            self._conn.commit()
+        return {**clean_graph, "updated_at": now}
+
+    def delete_agent_flow(self, flow_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM agent_flows WHERE id = ?", (flow_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
 
