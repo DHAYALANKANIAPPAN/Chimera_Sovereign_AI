@@ -62,6 +62,10 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-claude: var(--font-serif);
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --hairline: 1px solid rgba(15, 23, 42, 0.06);
+  --shadow-soft: 0 2px 6px rgba(15, 23, 42, 0.03), 0 12px 30px rgba(15, 23, 42, 0.05);
+  --shadow-lift: 0 6px 14px rgba(15, 23, 42, 0.05), 0 18px 40px rgba(15, 23, 42, 0.08);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -1764,7 +1768,11 @@ body.snow-active .snow-canvas {
 }
 
 .ws-thread .msg-row {
-  animation: wsFadeSlide 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  opacity: 1;
+}
+
+.ws-thread .msg-row.ws-msg-enter {
+  animation: wsFadeSlide 220ms cubic-bezier(0.22, 1, 0.36, 1) 1;
 }
 
 .ws-reply-actions {
@@ -1775,7 +1783,7 @@ body.snow-active .snow-canvas {
   padding-top: 0;
   border-top: none;
   font-family: var(--font-sans);
-  animation: wsFadeSlide 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  opacity: 1;
 }
 .ws-icon-action {
   width: 30px;
@@ -3915,6 +3923,278 @@ body:not(.snow-active) .composer-snow-cap {
   .pharma-grid { grid-template-columns: 1fr; }
   .pharma-facts-grid { grid-template-columns: 1fr; }
   .pharma-chain-selects { grid-template-columns: 1fr; }
+}
+
+/* ==========================================================================
+   Showstopper Overhaul (?v=20) — Calm Alabaster Depth, Zero Inner Focus Box,
+   Frosted Composer, User Code Blocks & Cohesive Spring Motion Across All Tabs
+   ========================================================================== */
+
+/* 1. Kill sharp orange inner focus rectangle inside composer forever */
+#wsInput,
+#wsInput:focus,
+#wsInput:focus-visible,
+.ws-composer-card textarea,
+.ws-composer-card textarea:focus,
+.ws-composer-card textarea:focus-visible,
+.ws-composer-card input:focus,
+.ws-composer-card input:focus-visible,
+.ws-edit-textarea,
+.ws-edit-textarea:focus,
+.ws-edit-textarea:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+  border: none !important;
+  background: transparent !important;
+}
+
+/* Single refined outer focus state on composer container only */
+.ws-composer-card {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04), 0 12px 32px rgba(15, 23, 42, 0.06);
+  transition: box-shadow 220ms var(--ease-spring), border-color 220ms var(--ease-spring), transform 220ms var(--ease-spring), padding 220ms var(--ease-spring), border-radius 220ms var(--ease-spring);
+}
+.ws-composer-card:focus-within {
+  border-color: rgba(255, 107, 53, 0.24);
+  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(255, 107, 53, 0.28);
+  transform: translateY(-1px);
+}
+
+/* 2. Soft warm alabaster ambient canvas + calm layered depth */
+.main,
+.content {
+  background:
+    radial-gradient(ellipse 68% 42% at 50% 0%, rgba(255, 245, 236, 0.55) 0%, rgba(249, 248, 246, 0) 70%),
+    #f7f7f5;
+}
+
+.topbar {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: var(--hairline);
+}
+
+.sidebar {
+  background: rgba(252, 252, 251, 0.94);
+  border-right: var(--hairline);
+}
+
+.ws-history-rail {
+  background: rgba(250, 250, 248, 0.92);
+  border-right: var(--hairline);
+}
+
+.ws-main {
+  background:
+    radial-gradient(ellipse 65% 48% at 50% 18%, rgba(255, 244, 232, 0.58) 0%, rgba(249, 248, 246, 0) 68%),
+    #f9f8f6;
+}
+
+/* Hairline borders + diffused shadows on elevated cards */
+.card,
+.kpi-card,
+.model-card-ref,
+.policy-card,
+.dash-status-strip {
+  border: var(--hairline);
+  box-shadow: var(--shadow-soft);
+  transition: transform 220ms var(--ease-spring), box-shadow 220ms var(--ease-spring), border-color 220ms var(--ease-spring);
+}
+
+.kpi-card:hover,
+.model-card-ref:hover,
+.policy-card:hover,
+.scenario-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-lift);
+}
+
+.kpi-card.highlight {
+  border-color: rgba(255, 74, 3, 0.16);
+  background: linear-gradient(145deg, #ffffff 0%, #fff8f4 100%);
+}
+
+/* Sleek sidebar active pill depth */
+.nav-active-pill {
+  background: linear-gradient(180deg, #fff5ef 0%, #ffede3 100%);
+  border-color: rgba(255, 74, 3, 0.18);
+  box-shadow: 0 2px 10px rgba(255, 74, 3, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+/* Soft cream/slate inline code pills */
+.inline-code {
+  background: #f1f0ec;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  color: #334155;
+  padding: 1.5px 6px;
+  border-radius: 6px;
+  font-size: 0.86em;
+  font-weight: 500;
+}
+
+/* User message bubble + crisp dark monospace code blocks inside user prompts */
+.msg-bubble-user {
+  background: linear-gradient(180deg, #23272f 0%, #171a20 100%);
+  color: #f8fafc;
+  border-radius: 18px 18px 6px 18px;
+  padding: 11px 16px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+  line-height: 1.55;
+}
+.msg-bubble-user .user-text-line {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.msg-bubble-user .user-text-line + .user-text-line {
+  margin-top: 6px;
+}
+.user-code-block {
+  margin: 8px 0 4px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0f1217;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.user-code-lang {
+  padding: 5px 11px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: lowercase;
+  color: #94a3b8;
+  background: rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.user-code-block pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.2px;
+  line-height: 1.55;
+  color: #e2e8f0;
+  white-space: pre;
+}
+
+/* Tactile circular composer buttons + silky send pulse when ready */
+.ws-attach-btn,
+.ws-voice-btn,
+.ws-send-btn,
+.ws-stop-btn {
+  border-radius: 999px;
+  transition: transform 180ms var(--ease-spring), box-shadow 180ms var(--ease-spring), background 160ms var(--ease-spring), border-color 160ms var(--ease-spring), color 160ms var(--ease-spring);
+}
+.ws-attach-btn:hover,
+.ws-voice-btn:hover {
+  transform: translateY(-1px) scale(1.04);
+  background: #f3f2ee;
+  border-color: rgba(15, 23, 42, 0.14);
+}
+.ws-send-btn:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.05);
+  box-shadow: 0 6px 18px rgba(255, 74, 3, 0.34);
+}
+.ws-send-btn.is-ready:not(:disabled) {
+  animation: chimeraSendGlow 2.4s ease-in-out infinite;
+}
+@keyframes chimeraSendGlow {
+  0%, 100% { box-shadow: 0 4px 12px rgba(255, 74, 3, 0.28), 0 0 0 0 rgba(255, 74, 3, 0.20); }
+  50% { box-shadow: 0 6px 18px rgba(255, 74, 3, 0.38), 0 0 0 5px rgba(255, 74, 3, 0); }
+}
+
+/* Tactile press feedback across ALL interactive buttons & chips */
+.btn-primary:active,
+.btn-secondary:active,
+.btn-ghost:active,
+.btn-danger:active,
+.icon-btn:active,
+.ws-attach-btn:active,
+.ws-voice-btn:active,
+.ws-send-btn:active,
+.ws-stop-btn:active,
+.ws-model-drop-btn:active,
+.ws-canvas-chip:active,
+.gw-preset-btn:active,
+.filter-pill:active,
+.scenario-btn:active {
+  transform: scale(0.97) !important;
+}
+
+/* New Chat hero gentle entrance + subtle warm glow behind Chimera mark */
+.ws-welcome {
+  animation: chimeraHeroRise 520ms var(--ease-spring) both;
+}
+.ws-greeting-row {
+  position: relative;
+}
+.ws-greeting-row::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 50%;
+  width: 68px;
+  height: 68px;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 107, 53, 0.22) 0%, rgba(255, 107, 53, 0) 72%);
+  filter: blur(8px);
+  pointer-events: none;
+  z-index: 0;
+  animation: chimeraMarkFloat 4.8s ease-in-out infinite;
+}
+.ws-greeting-row img,
+.ws-greeting-row h2 {
+  position: relative;
+  z-index: 1;
+}
+@keyframes chimeraHeroRise {
+  from { opacity: 0; transform: translateY(12px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes chimeraMarkFloat {
+  0%, 100% { transform: translateY(-50%) scale(1); opacity: 0.78; }
+  50% { transform: translateY(-56%) scale(1.12); opacity: 1; }
+}
+
+/* 3. Smooth cross-fade + vertical glide when switching between ALL 7 tabs */
+@keyframes chimeraViewEnter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.view.view-entering {
+  animation: chimeraViewEnter 260ms var(--ease-spring) both;
+}
+
+/* Smooth rounded scrollbars */
+.ws-thread::-webkit-scrollbar,
+.ws-history-list::-webkit-scrollbar,
+.ws-canvas-editor::-webkit-scrollbar,
+.content::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.ws-thread::-webkit-scrollbar-thumb,
+.ws-history-list::-webkit-scrollbar-thumb,
+.ws-canvas-editor::-webkit-scrollbar-thumb,
+.content::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.14);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.ws-thread::-webkit-scrollbar-thumb:hover,
+.ws-history-list::-webkit-scrollbar-thumb:hover,
+.ws-canvas-editor::-webkit-scrollbar-thumb:hover,
+.content::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.24);
+  background-clip: content-box;
 }
 
 
