@@ -690,6 +690,7 @@
         wsInput: document.getElementById('wsInput'),
         wsFileInput: document.getElementById('wsFileInput'),
         wsAttachBtn: document.getElementById('wsAttachBtn'),
+        wsChainToggleBtn: document.getElementById('wsChainToggleBtn'),
         wsPharmaDrop: document.getElementById('wsPharmaDrop'),
         wsPharmaBtn: document.getElementById('wsPharmaBtn'),
         wsPharmaMenu: document.getElementById('wsPharmaMenu'),
@@ -1939,6 +1940,14 @@
           ]));
 
           actions.append(copyBtn, speakBtn, upBtn, downBtn, regenBtn);
+          if (m.traceId) {
+            const traceBtn = document.createElement('button');
+            traceBtn.type = 'button';
+            traceBtn.className = 'ws-chain-link-btn';
+            traceBtn.dataset.openTrace = String(m.traceId);
+            traceBtn.textContent = 'View in Pharma Graph →';
+            actions.appendChild(traceBtn);
+          }
           bubble.appendChild(actions);
         }
 
@@ -2516,6 +2525,7 @@
       this.lastGwHash = '';
       this.wsAbort = null;
       this.gwAbort = null;
+      this.chainMode = localStorage.getItem('chimera_ws_chain_mode_v1') === '1';
       this.pendingDeleteChatId = null;
       this.pendingRenameChatId = null;
       this.slashCommands = [
@@ -2777,6 +2787,82 @@
       targetMsg.thinkOpen = false;
     }
 
+    _getActivePharmaChain() {
+      try {
+        const raw = JSON.parse(localStorage.getItem('chimera_pharma_chain_v1') || '{}');
+        return {
+          model_a: raw.model_a || 'llama3.2:3b',
+          model_b: raw.model_b || 'llama3.2:3b',
+          model_c: raw.model_c || 'llama3.2:3b',
+        };
+      } catch {
+        return { model_a: 'llama3.2:3b', model_b: 'llama3.2:3b', model_c: 'llama3.2:3b' };
+      }
+    }
+
+    async _streamWorkspaceChain(targetMsg, promptText) {
+      const chain = this._getActivePharmaChain();
+      targetMsg.model = `${chain.model_a} → ${chain.model_b} → ${chain.model_c}`;
+      targetMsg.content = '*Starting LangGraph chain…*';
+      this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
+
+      const res = await fetch('/api/pharma/graph/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          input: promptText,
+          use_case: 'auto',
+          model_a: chain.model_a,
+          model_b: chain.model_b,
+          model_c: chain.model_c,
+        }),
+        signal: this.wsAbort.signal,
+      });
+      if (!res.ok || !res.body) {
+        const errData = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      const progress = [];
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() || '';
+        for (const frame of frames) {
+          const eventLine = frame.split('\n').find((l) => l.startsWith('event:'));
+          const dataLine = frame.split('\n').find((l) => l.startsWith('data:'));
+          if (!eventLine || !dataLine) continue;
+          const evName = eventLine.slice(6).trim();
+          const evData = JSON.parse(dataLine.slice(5).trim());
+          if (evName === 'node_start') {
+            progress.push(`- ⏳ **${evData.label}** (${evData.model})…`);
+            targetMsg.content = progress.join('\n');
+            this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
+          } else if (evName === 'node_done') {
+            const sec = ((evData.latency_ms || 0) / 1000).toFixed(1);
+            const icon = evData.status === 'bad' ? '🔴' : evData.status === 'warn' ? '🟡' : '🟢';
+            if (progress.length) progress[progress.length - 1] = `- ${icon} **${evData.label}** (${evData.model} · ${sec}s)`;
+            targetMsg.content = progress.join('\n');
+            this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
+          } else if (evName === 'done' && evData.trace) {
+            targetMsg.traceId = evData.trace.trace_id;
+            targetMsg.content = evData.answer_text || `Decision: **${evData.trace.break_stop_status}** (${evData.trace.trace_id})`;
+            if (typeof pharmaGraphController !== 'undefined') {
+              pharmaGraphController.loadTraces(evData.trace.trace_id);
+            }
+          } else if (evName === 'error') {
+            throw new Error(evData.error || 'Chain error');
+          }
+        }
+      }
+    }
+
     async sendWorkspaceChat(rawText, options = {}) {
       if (this.isBusy) return;
       const cleanText = String(rawText || '').trim();
@@ -2824,7 +2910,11 @@
         const outbound = this.wsMessages
           .filter((m) => !m.pending)
           .map((m) => ({ role: m.role, content: m.content }));
-        await this._streamWorkspaceAssistant(pending, outbound, targetModel, allowThink);
+        if (this.chainMode && !options.disableChain) {
+          await this._streamWorkspaceChain(pending, promptForModel);
+        } else {
+          await this._streamWorkspaceAssistant(pending, outbound, targetModel, allowThink);
+        }
         pending.pending = false;
         pending.versions = [this._snapshotVersion(pending)];
         pending.activeVersion = 0;
@@ -3068,6 +3158,27 @@
         this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
       });
       el.wsAttachBtn.addEventListener('click', () => el.wsFileInput.click());
+      if (el.wsChainToggleBtn) {
+        const syncChainBtn = () => {
+          el.wsChainToggleBtn.classList.toggle('is-active', this.chainMode);
+          el.wsChainToggleBtn.setAttribute('aria-pressed', String(this.chainMode));
+        };
+        syncChainBtn();
+        el.wsChainToggleBtn.addEventListener('click', () => {
+          this.chainMode = !this.chainMode;
+          localStorage.setItem('chimera_ws_chain_mode_v1', this.chainMode ? '1' : '0');
+          syncChainBtn();
+          this.view.toast(this.chainMode ? 'Chain Mode ON (uses Pharma Graph models)' : 'Chain Mode OFF (direct chat)');
+        });
+      }
+      el.wsChatThread?.addEventListener('click', (e) => {
+        const traceBtn = e.target.closest('[data-open-trace]');
+        if (!traceBtn) return;
+        const tid = traceBtn.dataset.openTrace;
+        this.activeView = 'pharma';
+        this.view.showView('pharma');
+        if (typeof pharmaGraphController !== 'undefined') pharmaGraphController.openTrace(tid);
+      });
       el.wsFileInput.addEventListener('change', async (e) => {
         const { added, skipped } = await this.attachments.addFiles(e.target.files);
         el.wsFileInput.value = '';
@@ -4238,31 +4349,46 @@
      ------------------------------------------------------------------------ */
   class ChimeraPharmaGraphController {
     constructor() {
-      this.running = false;
-      this.abortController = null;
-      this.timerHandle = null;
-      this.startedAt = 0;
       this.traces = [];
+      this.nodeSpans = {};
+      this.selectedNode = null;
+      this.selectedTraceId = null;
+      this.nodeOrder = [
+        'retrieve_evidence',
+        'extract_facts',
+        'evaluate_rules_and_verify',
+        'guard_schema_and_finalize',
+      ];
       this.el = {
         statusPills: document.getElementById('pharmaStatusPills'),
         datasetNote: document.getElementById('pharmaDatasetNote'),
         ingestBtn: document.getElementById('pharmaIngestBtn'),
-        useCaseSelect: document.getElementById('pharmaUseCaseSelect'),
-        demoChips: document.getElementById('pharmaDemoChips'),
-        inputText: document.getElementById('pharmaInputText'),
         chainSummary: document.getElementById('pharmaChainSummary'),
         modelA: document.getElementById('pharmaModelA'),
         modelB: document.getElementById('pharmaModelB'),
         modelC: document.getElementById('pharmaModelC'),
-        runBtn: document.getElementById('pharmaRunBtn'),
-        stopBtn: document.getElementById('pharmaStopBtn'),
-        runMeta: document.getElementById('pharmaRunMeta'),
+        askWorkspaceBtn: document.getElementById('pharmaAskWorkspaceBtn'),
+        selectedPromptWrap: document.getElementById('pharmaSelectedPromptWrap'),
+        selectedPrompt: document.getElementById('pharmaSelectedPrompt'),
+        graphFlow: document.getElementById('pharmaGraphFlow'),
+        nodeInspector: document.getElementById('pharmaNodeInspector'),
+        niTitle: document.getElementById('pharmaNiTitle'),
+        niJson: document.getElementById('pharmaNiJson'),
+        niClose: document.getElementById('pharmaNiClose'),
+        gnMeta: {
+          retrieve_evidence: document.getElementById('pharmaGnMeta1'),
+          extract_facts: document.getElementById('pharmaGnMeta2'),
+          evaluate_rules_and_verify: document.getElementById('pharmaGnMeta3'),
+          guard_schema_and_finalize: document.getElementById('pharmaGnMeta4'),
+        },
         decisionBanner: document.getElementById('pharmaDecisionBanner'),
         decisionKicker: document.getElementById('pharmaDecisionKicker'),
         decisionTitle: document.getElementById('pharmaDecisionTitle'),
         overallBadge: document.getElementById('pharmaOverallBadge'),
         factsGrid: document.getElementById('pharmaFactsGrid'),
-        nodesWrap: document.getElementById('pharmaNodes'),
+        citationsStrip: document.getElementById('pharmaCitationsStrip'),
+        citationsHead: document.getElementById('pharmaCitationsHead'),
+        citationsList: document.getElementById('pharmaCitationsList'),
         citationsSub: document.getElementById('pharmaCitationsSub'),
         toggleJsonBtn: document.getElementById('pharmaToggleJsonBtn'),
         copyGoldenBtn: document.getElementById('pharmaCopyGoldenBtn'),
@@ -4274,15 +4400,28 @@
     }
 
     start() {
-      if (!this.el.runBtn) return;
-      this.el.runBtn.addEventListener('click', () => this.runGraph());
-      this.el.stopBtn?.addEventListener('click', () => this.stopGraph());
+      if (!this.el.graphFlow) return;
       this.el.ingestBtn?.addEventListener('click', () => this.triggerIngest());
-      this.el.refreshTracesBtn?.addEventListener('click', () => this.loadTraces());
+      this.el.refreshTracesBtn?.addEventListener('click', () => this.loadTraces(this.selectedTraceId));
       this.el.copyGoldenBtn?.addEventListener('click', () => this.copyGolden());
       this.el.toggleJsonBtn?.addEventListener('click', () => this.toggleRawJson());
+      this.el.niClose?.addEventListener('click', () => this.closeInspector());
+      this.el.askWorkspaceBtn?.addEventListener('click', () => {
+        app.chainMode = true;
+        localStorage.setItem('chimera_ws_chain_mode_v1', '1');
+        if (app.view.el.wsChainToggleBtn) {
+          app.view.el.wsChainToggleBtn.classList.add('is-active');
+          app.view.el.wsChainToggleBtn.setAttribute('aria-pressed', 'true');
+        }
+        app.activeView = 'workspace';
+        app.view.showView('workspace');
+        app.view.el.wsInput?.focus();
+      });
+      this.el.graphFlow.querySelectorAll('.pharma-graph-node').forEach((btn) => {
+        btn.addEventListener('click', () => this.inspectNode(btn.dataset.node));
+      });
       [this.el.modelA, this.el.modelB, this.el.modelC].forEach((sel) => {
-        sel?.addEventListener('change', () => this._syncChainSummary());
+        sel?.addEventListener('change', () => this._saveChainSelection());
       });
       this.refresh();
     }
@@ -4291,7 +4430,6 @@
       if (status === 'HARD_BLOCK' || status === 'bad' || status === 'error') return 'badge bad';
       if (status === 'ESCALATE' || status === 'warn') return 'badge warn';
       if (status === 'PASS' || status === 'ok') return 'badge ok';
-      if (status === 'running') return 'badge info';
       return 'badge neutral';
     }
 
@@ -4303,9 +4441,7 @@
     }
 
     _humanLabel(val) {
-      return String(val || '')
-        .replace(/_/g, ' ')
-        .replace(/\b\w/g, (c) => c.toUpperCase());
+      return String(val || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
     }
 
     _makeDot(label, tone) {
@@ -4322,38 +4458,17 @@
       return span;
     }
 
-    _syncChainSummary() {
-      if (!this.el.chainSummary) return;
-      const a = this.el.modelA?.value || 'llama3.2:3b';
-      const b = this.el.modelB?.value || 'llama3.2:3b';
-      const c = this.el.modelC?.value || 'llama3.2:3b';
-      if (a === b && b === c) {
-        this.el.chainSummary.textContent = `${a} (fast hot-RAM)`;
-      } else {
-        this.el.chainSummary.textContent = `${a} → ${b} → ${c}`;
-      }
-    }
-
-    _startTimer() {
-      this._stopTimer();
-      this.startedAt = Date.now();
-      this.timerHandle = setInterval(() => {
-        const sec = Math.floor((Date.now() - this.startedAt) / 1000);
-        if (this.el.runMeta) this.el.runMeta.textContent = `Running… ${sec}s`;
-      }, 1000);
-    }
-
-    _stopTimer() {
-      if (this.timerHandle) {
-        clearInterval(this.timerHandle);
-        this.timerHandle = null;
-      }
-    }
-
-    stopGraph() {
-      if (this.abortController) {
-        this.abortController.abort();
-        this.abortController = null;
+    _saveChainSelection() {
+      const cfg = {
+        model_a: this.el.modelA?.value || 'llama3.2:3b',
+        model_b: this.el.modelB?.value || 'llama3.2:3b',
+        model_c: this.el.modelC?.value || 'llama3.2:3b',
+      };
+      localStorage.setItem('chimera_pharma_chain_v1', JSON.stringify(cfg));
+      if (this.el.chainSummary) {
+        this.el.chainSummary.textContent = (cfg.model_a === cfg.model_b && cfg.model_b === cfg.model_c)
+          ? `${cfg.model_a} (fast hot-RAM)`
+          : `${cfg.model_a} → ${cfg.model_b} → ${cfg.model_c}`;
       }
     }
 
@@ -4364,6 +4479,36 @@
       if (this.el.toggleJsonBtn) this.el.toggleJsonBtn.textContent = isHidden ? 'Raw JSON' : 'Hide JSON';
     }
 
+    closeInspector() {
+      this.selectedNode = null;
+      this.el.nodeInspector?.classList.add('hidden');
+      this.el.graphFlow?.querySelectorAll('.pharma-graph-node').forEach((n) => n.classList.remove('is-selected'));
+    }
+
+    inspectNode(nodeName) {
+      if (!nodeName || !this.el.nodeInspector) return;
+      if (this.selectedNode === nodeName && !this.el.nodeInspector.classList.contains('hidden')) {
+        this.closeInspector();
+        return;
+      }
+      this.selectedNode = nodeName;
+      this.el.graphFlow?.querySelectorAll('.pharma-graph-node').forEach((n) => {
+        n.classList.toggle('is-selected', n.dataset.node === nodeName);
+      });
+      const span = this.nodeSpans[nodeName];
+      if (this.el.niTitle) {
+        this.el.niTitle.textContent = span
+          ? `${span.label} · ${span.model} · ${((span.latency_ms || 0) / 1000).toFixed(1)}s`
+          : `${this._humanLabel(nodeName)} · No trace loaded`;
+      }
+      if (this.el.niJson) {
+        this.el.niJson.textContent = span
+          ? JSON.stringify(span.output, null, 2)
+          : 'Turn on Chain Mode in AI Workspace and ask a question to populate this graph.';
+      }
+      this.el.nodeInspector.classList.remove('hidden');
+    }
+
     async refresh() {
       try {
         const res = await fetch('/api/pharma/status');
@@ -4371,13 +4516,12 @@
         const data = await res.json();
         this._renderStatus(data);
         this._populateModels(data.available_models || [], data.default_models || {});
-        this._renderDemoChips(data.demo_inputs || []);
       } catch (err) {
         if (this.el.statusPills) {
           this.el.statusPills.replaceChildren(this._makeDot(`Offline (${err.message})`, 'bad'));
         }
       }
-      await this.loadTraces();
+      await this.loadTraces(this.selectedTraceId);
     }
 
     _renderStatus(data) {
@@ -4391,21 +4535,25 @@
       }
       if (this.el.datasetNote) {
         this.el.datasetNote.textContent = ds.record_count > 0
-          ? `${ds.record_count} rows · ${ds.embedding_count || 0} vectors`
+          ? `${Number(ds.record_count).toLocaleString()} trials · ${Number(ds.embedding_count || 0).toLocaleString()} vectors`
           : 'No CSV loaded yet';
+      }
+      if (this.el.gnMeta.retrieve_evidence && ds.embedding_count > 0 && !this.nodeSpans.retrieve_evidence) {
+        this.el.gnMeta.retrieve_evidence.textContent = `${Number(ds.embedding_count).toLocaleString()} vectors`;
       }
     }
 
     _populateModels(models, defaults) {
       const list = models.length ? models : ['llama3.2:3b', 'deepseek-r1:1.5b', 'qwen3.5:4b'];
+      let saved = {};
+      try { saved = JSON.parse(localStorage.getItem('chimera_pharma_chain_v1') || '{}'); } catch { saved = {}; }
       const targets = [
-        [this.el.modelA, defaults.model_a || list[0]],
-        [this.el.modelB, defaults.model_b || list[0]],
-        [this.el.modelC, defaults.model_c || list[0]],
+        [this.el.modelA, saved.model_a || defaults.model_a || list[0]],
+        [this.el.modelB, saved.model_b || defaults.model_b || list[0]],
+        [this.el.modelC, saved.model_c || defaults.model_c || list[0]],
       ];
       for (const [select, preferred] of targets) {
         if (!select) continue;
-        const prev = select.value;
         select.replaceChildren();
         for (const name of list) {
           const opt = document.createElement('option');
@@ -4413,98 +4561,46 @@
           opt.textContent = name;
           select.appendChild(opt);
         }
-        if (prev && list.includes(prev)) select.value = prev;
-        else if (list.includes(preferred)) select.value = preferred;
+        select.value = list.includes(preferred) ? preferred : list[0];
       }
-      this._syncChainSummary();
+      this._saveChainSelection();
     }
 
-    _renderDemoChips(items) {
-      if (!this.el.demoChips) return;
-      this.el.demoChips.replaceChildren();
-      for (const item of items) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'pharma-demo-chip';
-        btn.textContent = item.label;
-        btn.addEventListener('click', () => {
-          if (this.el.inputText) this.el.inputText.value = item.text;
-          if (this.el.useCaseSelect && item.use_case) this.el.useCaseSelect.value = item.use_case;
-        });
-        this.el.demoChips.appendChild(btn);
-      }
-    }
+    _displayTrace(item) {
+      if (!item) return;
+      this.selectedTraceId = item.trace_id;
+      this.nodeSpans = {};
+      this.closeInspector();
+      this.el.graphFlow?.querySelectorAll('.pharma-graph-node').forEach((n) => n.classList.remove('is-running', 'is-ok', 'is-warn', 'is-bad'));
+      this.el.graphFlow?.querySelectorAll('.pharma-graph-edge').forEach((e) => e.classList.remove('is-active', 'is-ok', 'is-warn', 'is-bad'));
 
-    _resetResultPanel() {
-      if (this.el.decisionBanner) this.el.decisionBanner.className = 'pharma-decision-banner is-idle';
-      if (this.el.decisionKicker) this.el.decisionKicker.textContent = 'Break-Stop Result';
-      if (this.el.decisionTitle) this.el.decisionTitle.textContent = 'Analyzing locally…';
-      if (this.el.overallBadge) {
-        this.el.overallBadge.className = 'badge info';
-        this.el.overallBadge.textContent = 'Running';
-      }
-      if (this.el.factsGrid) {
-        this.el.factsGrid.replaceChildren();
-        this.el.factsGrid.classList.add('hidden');
-      }
-      if (this.el.citationsSub) this.el.citationsSub.textContent = '';
-      if (this.el.goldenJson) {
-        this.el.goldenJson.textContent = '';
-        this.el.goldenJson.classList.add('hidden');
-      }
-      this.el.copyGoldenBtn?.classList.add('hidden');
-      if (this.el.toggleJsonBtn) this.el.toggleJsonBtn.textContent = 'Raw JSON';
-
-      this.el.nodesWrap?.querySelectorAll('.pharma-step').forEach((stepEl) => {
-        stepEl.classList.remove('is-running', 'is-ok', 'is-warn', 'is-bad');
-        stepEl.open = false;
-        const meta = stepEl.querySelector('.pharma-step-meta');
-        if (meta) meta.textContent = 'Waiting';
-        const pre = stepEl.querySelector('.pharma-step-json');
-        if (pre) pre.textContent = '';
-      });
-    }
-
-    _updateStepRunning(nodeName, modelName) {
-      const stepEl = this.el.nodesWrap?.querySelector(`[data-node="${nodeName}"]`);
-      if (!stepEl) return;
-      stepEl.classList.remove('is-ok', 'is-warn', 'is-bad');
-      stepEl.classList.add('is-running');
-      const meta = stepEl.querySelector('.pharma-step-meta');
-      if (meta) meta.textContent = `${modelName}…`;
-    }
-
-    _updateStepDone(span) {
-      const stepEl = this.el.nodesWrap?.querySelector(`[data-node="${span.node}"]`);
-      if (!stepEl) return;
-      stepEl.classList.remove('is-running', 'is-ok', 'is-warn', 'is-bad');
-      stepEl.classList.add(`is-${span.status || 'ok'}`);
-      const meta = stepEl.querySelector('.pharma-step-meta');
-      const sec = ((span.latency_ms || 0) / 1000).toFixed(1);
-      if (meta) {
-        if (span.node === 'retrieve_evidence') {
-          const hits = span.output?.hits || 0;
-          meta.textContent = hits > 0 ? `${hits} match(es) · ${sec}s` : 'No CSV loaded';
-        } else {
-          meta.textContent = `${span.model} · ${sec}s`;
+      (item.spans || []).forEach((span) => {
+        this.nodeSpans[span.node] = span;
+        const status = span.status || 'ok';
+        const nodeEl = this.el.graphFlow?.querySelector(`[data-node="${span.node}"]`);
+        if (nodeEl) nodeEl.classList.add(`is-${status}`);
+        const sec = ((span.latency_ms || 0) / 1000).toFixed(1);
+        if (this.el.gnMeta[span.node]) {
+          this.el.gnMeta[span.node].textContent = span.node === 'retrieve_evidence'
+            ? `${span.output?.hits || 0} hits · ${sec}s`
+            : `${span.model} · ${sec}s`;
         }
-      }
-      const pre = stepEl.querySelector('.pharma-step-json');
-      if (pre) pre.textContent = JSON.stringify(span.output, null, 2);
+        const idx = this.nodeOrder.indexOf(span.node);
+        if (idx >= 0 && idx < 3) {
+          const edge = this.el.graphFlow?.querySelector(`[data-edge="${idx + 1}"]`);
+          if (edge) edge.classList.add(`is-${status}`);
+        }
+      });
 
-      if (span.node === 'retrieve_evidence' && this.el.citationsSub) {
-        const hits = span.output?.hits || 0;
-        this.el.citationsSub.textContent = hits > 0
-          ? `${hits} dataset citation(s) matched`
-          : 'No CSV loaded (drop file in data/pharma/)';
+      if (this.el.selectedPromptWrap && this.el.selectedPrompt) {
+        this.el.selectedPrompt.textContent = item.input_preview || '';
+        this.el.selectedPromptWrap.classList.toggle('hidden', !item.input_preview);
       }
-    }
 
-    _renderExecutiveSummary(trace) {
-      const g = trace.golden_output || {};
-      const status = trace.break_stop_status || g.break_stop_status || 'PASS';
+      const g = item.golden_output || {};
+      const status = item.break_stop_status || g.break_stop_status || 'PASS';
       if (this.el.decisionBanner) this.el.decisionBanner.className = `pharma-decision-banner ${this._bannerTone(status)}`;
-      if (this.el.decisionKicker) this.el.decisionKicker.textContent = trace.use_case_label || this._humanLabel(trace.use_case_id);
+      if (this.el.decisionKicker) this.el.decisionKicker.textContent = item.use_case_label || this._humanLabel(item.use_case_id);
       if (this.el.overallBadge) {
         this.el.overallBadge.className = this._badgeClass(status);
         this.el.overallBadge.textContent = status.replace('_', ' ');
@@ -4514,13 +4610,13 @@
       const tiles = [];
       if (g.use_case === 'adverse_event_triage') {
         headline = `${this._humanLabel(g.event_classification)} · ${this._humanLabel(g.regulatory_reporting)}`;
-        tiles.push(['Drug', g.extracted_drug || 'Unspecified']);
+        tiles.push(['Drug / Product', g.extracted_drug || 'Unspecified']);
         tiles.push(['Reporting', this._humanLabel(g.regulatory_reporting)]);
         tiles.push(['Symptoms', (g.symptoms || []).join(', ') || 'None extracted']);
-        tiles.push(['Triggers', (g.seriousness_triggers || []).map((t) => this._humanLabel(t)).join(', ') || 'None']);
+        tiles.push(['Triggers', (g.seriousness_triggers || []).map((t) => this._humanLabel(t)).join(', ') || 'None (non-serious)']);
       } else if (g.use_case === 'mlr_compliance') {
         headline = `${this._humanLabel(g.compliance)} (Risk ${g.risk_score ?? 0}/2)`;
-        tiles.push(['Drug', g.extracted_drug || 'Unspecified']);
+        tiles.push(['Drug / Product', g.extracted_drug || 'Unspecified']);
         tiles.push(['Risk Score', `${g.risk_score ?? 0} / 2`]);
         tiles.push(['Flagged Phrases', (g.flagged_phrases || []).join(', ') || 'None']);
         tiles.push(['Action', g.recommended_action || 'Standard review']);
@@ -4532,12 +4628,11 @@
         tiles.push(['Endpoint', g.compromised_endpoint || 'None identified']);
       } else {
         headline = `Route to ${this._humanLabel(g.department)} (Urgency ${g.urgency_score ?? 1}/2)`;
-        tiles.push(['Drug', g.extracted_drug || 'Unspecified']);
+        tiles.push(['Drug / Product', g.extracted_drug || 'Unspecified']);
         tiles.push(['Department', this._humanLabel(g.department)]);
         tiles.push(['Urgency', `${g.urgency_score ?? 1} / 2`]);
         tiles.push(['Risk Factors', (g.key_risk_factors || []).map((t) => this._humanLabel(t)).join(', ') || 'Routine']);
       }
-
       if (this.el.decisionTitle) this.el.decisionTitle.textContent = headline;
       if (this.el.factsGrid) {
         this.el.factsGrid.replaceChildren();
@@ -4556,24 +4651,58 @@
         this.el.factsGrid.classList.remove('hidden');
       }
       if (this.el.goldenJson) this.el.goldenJson.textContent = JSON.stringify(g, null, 2);
+      if (this.el.citationsSub) this.el.citationsSub.textContent = `${item.trace_id} · ${((item.total_latency_ms || 0) / 1000).toFixed(1)}s`;
+      this._renderCitations(item.citations || []);
+    }
+
+    _renderCitations(citations) {
+      if (!this.el.citationsStrip || !this.el.citationsList) return;
+      this.el.citationsList.replaceChildren();
+      if (!citations.length) {
+        this.el.citationsStrip.classList.add('hidden');
+        return;
+      }
+      if (this.el.citationsHead) this.el.citationsHead.textContent = `Matched Clinical Trials (${citations.length})`;
+      for (const c of citations) {
+        const row = document.createElement('div');
+        row.className = 'pharma-cs-item';
+        const left = document.createElement('div');
+        left.style.minWidth = '0';
+        const title = document.createElement('div');
+        title.className = 'pharma-cs-title';
+        title.textContent = `${c.nct_id || 'N/A'} · ${c.sponsor || 'Sponsor N/A'} · ${c.phase || 'Phase N/A'}`;
+        const meta = document.createElement('div');
+        meta.className = 'pharma-cs-meta';
+        meta.textContent = `${c.condition ? `${c.condition} — ` : ''}${(c.title || '').slice(0, 120)}`;
+        left.append(title, meta);
+        const badge = this._makePill(
+          c.score !== null && c.score !== undefined ? `sim ${c.score}` : (c.status || 'match'),
+          'badge neutral'
+        );
+        row.append(left, badge);
+        this.el.citationsList.appendChild(row);
+      }
+      this.el.citationsStrip.classList.remove('hidden');
+    }
+
+    async openTrace(traceId) {
+      await this.loadTraces(traceId);
     }
 
     async triggerIngest() {
       if (!this.el.ingestBtn) return;
       this.el.ingestBtn.disabled = true;
-      this.el.ingestBtn.textContent = 'Ingesting…';
+      this.el.ingestBtn.textContent = 'Indexing…';
       try {
         const res = await fetch('/api/pharma/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         const data = await res.json();
-        if (this.el.datasetNote) {
-          this.el.datasetNote.textContent = data.ok ? 'Ingest finished' : (data.error || 'No CSV found');
-        }
+        if (this.el.datasetNote) this.el.datasetNote.textContent = data.ok ? 'Re-index finished' : (data.error || 'No CSV found');
         await this.refresh();
       } catch (err) {
         if (this.el.datasetNote) this.el.datasetNote.textContent = `Error: ${err.message}`;
       } finally {
         this.el.ingestBtn.disabled = false;
-        this.el.ingestBtn.textContent = 'Ingest CSV';
+        this.el.ingestBtn.textContent = 'Re-index CSV';
       }
     }
 
@@ -4590,111 +4719,20 @@
       }
     }
 
-    async runGraph() {
-      if (this.running) return;
-      const input = (this.el.inputText?.value || '').trim();
-      if (!input) {
-        if (this.el.runMeta) this.el.runMeta.textContent = 'Paste text or pick an example first';
-        return;
-      }
-
-      this.running = true;
-      this.abortController = new AbortController();
-      this.el.runBtn.disabled = true;
-      this.el.runBtn.textContent = 'Running…';
-      this.el.stopBtn?.classList.remove('hidden');
-      this._resetResultPanel();
-      this._startTimer();
-
-      const payload = {
-        input,
-        use_case: this.el.useCaseSelect?.value || 'auto',
-        model_a: this.el.modelA?.value || 'llama3.2:3b',
-        model_b: this.el.modelB?.value || 'llama3.2:3b',
-        model_c: this.el.modelC?.value || 'llama3.2:3b',
-      };
-
-      try {
-        const res = await fetch('/api/pharma/graph/stream', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          signal: this.abortController.signal,
-        });
-        if (!res.ok || !res.body) {
-          const errData = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-          throw new Error(errData.error || `HTTP ${res.status}`);
-        }
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
-          buffer = frames.pop() || '';
-          for (const frame of frames) {
-            const eventLine = frame.split('\n').find((l) => l.startsWith('event:'));
-            const dataLine = frame.split('\n').find((l) => l.startsWith('data:'));
-            if (!eventLine || !dataLine) continue;
-            const evName = eventLine.slice(6).trim();
-            const evData = JSON.parse(dataLine.slice(5).trim());
-            if (evName === 'graph_start') {
-              if (this.el.decisionKicker) this.el.decisionKicker.textContent = evData.use_case_label;
-            } else if (evName === 'node_start') {
-              this._updateStepRunning(evData.node, evData.model);
-            } else if (evName === 'node_done') {
-              this._updateStepDone(evData);
-            } else if (evName === 'done' && evData.trace) {
-              const tr = evData.trace;
-              this._renderExecutiveSummary(tr);
-              if (this.el.runMeta) this.el.runMeta.textContent = `Done in ${((tr.total_latency_ms || 0) / 1000).toFixed(1)}s`;
-              await this.loadTraces();
-            } else if (evName === 'error') {
-              throw new Error(evData.error || 'Pipeline error');
-            }
-          }
-        }
-      } catch (err) {
-        if (err.name === 'AbortError') {
-          if (this.el.decisionTitle) this.el.decisionTitle.textContent = 'Stopped';
-          if (this.el.overallBadge) {
-            this.el.overallBadge.className = 'badge neutral';
-            this.el.overallBadge.textContent = 'Cancelled';
-          }
-          if (this.el.runMeta) this.el.runMeta.textContent = 'Stopped by user';
-        } else {
-          if (this.el.decisionBanner) this.el.decisionBanner.className = 'pharma-decision-banner is-bad';
-          if (this.el.decisionTitle) this.el.decisionTitle.textContent = err.message;
-          if (this.el.overallBadge) {
-            this.el.overallBadge.className = 'badge bad';
-            this.el.overallBadge.textContent = 'Error';
-          }
-          if (this.el.runMeta) this.el.runMeta.textContent = 'Failed';
-        }
-      } finally {
-        this._stopTimer();
-        this.running = false;
-        this.abortController = null;
-        this.el.runBtn.disabled = false;
-        this.el.runBtn.textContent = 'Run Analysis';
-        this.el.stopBtn?.classList.add('hidden');
-      }
-    }
-
-    async loadTraces() {
+    async loadTraces(focusTraceId = null) {
       if (!this.el.tracesBody) return;
       try {
-        const res = await fetch('/api/pharma/traces?limit=15');
+        const res = await fetch('/api/pharma/traces?limit=20');
         if (!res.ok) return;
         const data = await res.json();
         this.traces = data.traces || [];
         this._renderTraces();
+        if (this.traces.length) {
+          const target = (focusTraceId && this.traces.find((t) => t.trace_id === focusTraceId)) || this.traces[0];
+          this._displayTrace(target);
+        }
       } catch {
-        // Keep current table intact on transient failure.
+        // Keep existing trace view on transient failure.
       }
     }
 
@@ -4706,7 +4744,7 @@
         const td = document.createElement('td');
         td.colSpan = 5;
         td.className = 'card-sub';
-        td.textContent = 'No runs saved yet.';
+        td.textContent = 'No chained runs yet. Turn on Chain Mode in AI Workspace and send a question.';
         tr.appendChild(td);
         this.el.tracesBody.appendChild(tr);
         return;
@@ -4735,21 +4773,7 @@
         idTd.textContent = item.trace_id;
         tr.appendChild(idTd);
 
-        tr.addEventListener('click', () => {
-          this._renderExecutiveSummary(item);
-          (item.spans || []).forEach((s) => this._updateStepDone(s));
-          if (this.el.traceDetail) {
-            this.el.traceDetail.classList.remove('hidden');
-            const pre = document.createElement('pre');
-            pre.className = 'pharma-json-box';
-            pre.textContent = JSON.stringify({
-              input_preview: item.input_preview,
-              golden_output: item.golden_output,
-              spans: item.spans,
-            }, null, 2);
-            this.el.traceDetail.replaceChildren(pre);
-          }
-        });
+        tr.addEventListener('click', () => this._displayTrace(item));
         this.el.tracesBody.appendChild(tr);
       }
     }

@@ -3923,6 +3923,197 @@ body:not(.snow-active) .composer-snow-cap {
   .pharma-grid { grid-template-columns: 1fr; }
   .pharma-facts-grid { grid-template-columns: 1fr; }
   .pharma-chain-selects { grid-template-columns: 1fr; }
+  .pharma-graph-flow { flex-direction: column; align-items: stretch; }
+  .pharma-graph-edge { transform: rotate(90deg); height: 22px; justify-content: center; }
+}
+
+/* Visual Left-to-Right LangGraph Pipeline Diagram */
+.pharma-graph-card {
+  padding: 16px 18px;
+}
+
+.pharma-graph-flow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pharma-graph-node {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: #ffffff;
+  border: 1.5px solid var(--border, #e5e7eb);
+  border-radius: 12px;
+  padding: 11px 13px;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease, transform 0.15s ease;
+}
+
+.pharma-graph-node:hover {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  transform: translateY(-1px);
+}
+
+.pharma-graph-node.is-selected {
+  box-shadow: 0 0 0 3px rgba(17, 24, 39, 0.08);
+}
+
+.pharma-graph-node.is-running {
+  border-color: #f97316;
+  background: #fff7ed;
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.14);
+}
+
+.pharma-graph-node.is-running .pharma-step-dot {
+  background: #f97316;
+  animation: pharmaPulse 1.1s ease-in-out infinite;
+}
+
+.pharma-graph-node.is-ok {
+  border-color: #6ee7b7;
+  background: #ecfdf5;
+}
+.pharma-graph-node.is-ok .pharma-step-dot { background: #10b981; }
+
+.pharma-graph-node.is-warn {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+.pharma-graph-node.is-warn .pharma-step-dot { background: #f59e0b; }
+
+.pharma-graph-node.is-bad {
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+.pharma-graph-node.is-bad .pharma-step-dot { background: #ef4444; }
+
+.pharma-gn-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.pharma-gn-step {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted, #6b7280);
+}
+
+.pharma-gn-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink, #111827);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pharma-gn-sub {
+  font-size: 11.5px;
+  color: var(--muted, #6b7280);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.pharma-graph-edge {
+  display: flex;
+  align-items: center;
+  flex: 0 0 26px;
+  color: #cbd5e1;
+  transition: color 0.2s ease;
+}
+
+.pharma-edge-line {
+  flex: 1;
+  height: 2px;
+  background: currentColor;
+  border-radius: 2px;
+}
+
+.pharma-edge-arrow {
+  font-size: 18px;
+  line-height: 1;
+  margin-left: -3px;
+  font-weight: 600;
+}
+
+.pharma-graph-edge.is-active { color: #f97316; }
+.pharma-graph-edge.is-ok { color: #10b981; }
+.pharma-graph-edge.is-warn { color: #f59e0b; }
+.pharma-graph-edge.is-bad { color: #ef4444; }
+
+.pharma-node-inspector {
+  margin-top: 12px;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #f9fafb;
+}
+
+.pharma-ni-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--border, #e5e7eb);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink, #111827);
+}
+
+/* Compact Clinical Trial Citations Strip */
+.pharma-citations-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.pharma-cs-head {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted, #6b7280);
+}
+
+.pharma-cs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pharma-cs-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: #f9fafb;
+  border: 1px solid var(--border, #e5e7eb);
+  font-size: 12px;
+  color: var(--ink-2, #374151);
+}
+
+.pharma-cs-title {
+  font-weight: 600;
+  color: var(--ink, #111827);
+}
+
+.pharma-cs-meta {
+  font-size: 11.5px;
+  color: var(--muted, #6b7280);
+  margin-top: 1px;
 }
 
 /* ==========================================================================
@@ -4196,6 +4387,70 @@ body:not(.snow-active) .composer-snow-cap {
   background: rgba(15, 23, 42, 0.24);
   background-clip: content-box;
 }
+
+/* ── AI Workspace Chain Mode Toggle & Trace Link (?v=22) ─────────────────── */
+.ws-chain-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #e5e7eb);
+  background: #f9fafb;
+  color: var(--ink-2, #4b5563);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.ws-chain-toggle-btn:hover {
+  border-color: #d1d5db;
+  background: #f3f4f6;
+  color: var(--ink, #111827);
+}
+
+.ws-chain-toggle-btn.is-active {
+  border-color: #fdba74;
+  background: #fff7ed;
+  color: #ea580c;
+}
+
+.ws-chain-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  color: #374151;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.ws-chain-link-btn:hover {
+  border-color: #fdba74;
+  background: #fff7ed;
+  color: #ea580c;
+}
+
+.pharma-selected-prompt {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f9fafb;
+  border: 1px solid var(--border, #e5e7eb);
+}
+
+@media (max-width: 720px) {
+  .ws-chain-toggle-btn span { display: none; }
+}
+
 
 
 

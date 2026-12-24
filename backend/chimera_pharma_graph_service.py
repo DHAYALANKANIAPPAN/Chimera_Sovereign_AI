@@ -320,6 +320,41 @@ class ChimeraPharmaKnowledgeReader:
         conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=4.0)
         conn.row_factory = sqlite3.Row
         try:
+            # Direct exact lookup across all rows if user mentions an NCT identifier.
+            nct_ids = sorted(set(re.findall(r"\bNCT\d{6,10}\b", query.upper())))
+            if nct_ids:
+                placeholders = ",".join("?" for _ in nct_ids)
+                exact_rows = conn.execute(
+                    f"""
+                    SELECT nct_id, sponsor, title, phase, status, condition,
+                           enrollment, start_year, substr(summary, 1, 280) AS snippet
+                    FROM pharma_records
+                    WHERE UPPER(nct_id) IN ({placeholders})
+                    LIMIT ?
+                    """,
+                    (*nct_ids, top_k),
+                ).fetchall()
+                if exact_rows:
+                    return {
+                        "citations": [
+                            {
+                                "nct_id": r["nct_id"] or "N/A",
+                                "sponsor": r["sponsor"] or "",
+                                "title": r["title"] or "",
+                                "phase": r["phase"] or "",
+                                "status": r["status"] or "",
+                                "condition": r["condition"] or "",
+                                "enrollment": r["enrollment"],
+                                "start_year": r["start_year"],
+                                "snippet": r["snippet"] or "",
+                                "score": 1.0,
+                            }
+                            for r in exact_rows
+                        ],
+                        "method": "exact_nct_id",
+                        "note": f"Exact match across {status['record_count']} clinical trial records.",
+                    }
+
             if status["embedding_count"] > 0 and HAS_NUMPY:
                 query_vec = self._embed_query(query)
                 if query_vec:
@@ -419,14 +454,24 @@ class ChimeraBreakStopRuleValidator:
     """Deterministic Python rule gates and Golden Output JSON schema guard."""
 
     @staticmethod
-    def detect_use_case(text: str) -> str:
+    def _has_term(text: str, term: str) -> bool:
+        """Match terms using strict word boundaries so 'er' never hits 'fever'."""
+        escaped = re.escape(term.strip().lower())
+        return re.search(rf"(?<![a-z0-9]){escaped}(?![a-z0-9])", text) is not None
+
+    @classmethod
+    def detect_use_case(cls, text: str) -> str:
         """Deterministically route unstructured text to one of the 4 Break-Stop cases."""
         low = text.lower()
+        ae_terms = ("adverse", "swelling", "swelled", "swollen", "breathing", "epi-pen", "epipen", "rash", "anaphylaxis", "hospital", "side effect", "er", "emergency room", "pt-", "reaction", "vomiting", "chest pain", "fever", "fevaer", "headache", "pain", "throat", "nausea")
+        mlr_terms = ("cures", "cure", "no side effects", "zero side effects", "off-label", "prescribe for", "slide", "brochure", "sales rep", "promotional", "campaign", "draft copy", "100% safe", "guaranteed")
+        pd_terms = ("pk blood", "pk draw", "protocol", "deviation", "site", "day 18", "day 14", "late", "out-of-window", "visit window", "dosing window", "capa", "consent")
+        mir_terms = ("cyp3a4", "hepatic", "renal", "interaction", "contraindication", "atorvastatin", "dosing", "dr", "physician", "initiate", "safe to start", "inquiry")
         scores = {
-            "adverse_event_triage": sum(1 for kw in ("adverse", "swelling", "breathing", "epi-pen", "epipen", "rash", "anaphylaxis", "hospital", "side effect", "er ", "pt-", "reaction", "vomiting", "chest pain") if kw in low),
-            "mlr_compliance": sum(1 for kw in ("cures ", "cure ", "no side effects", "zero side effects", "off-label", "prescribe for", "slide", "brochure", "sales rep", "promotional", "campaign", "draft copy", "100% safe", "guaranteed") if kw in low),
-            "protocol_deviation": sum(1 for kw in ("pk blood", "pk draw", "protocol", "deviation", "site ", "day 18", "day 14", "late", "out-of-window", "visit window", "dosing window", "capa", "consent") if kw in low),
-            "mir_routing": sum(1 for kw in ("cyp3a4", "hepatic", "renal", "interaction", "contraindication", "atorvastatin", "dosing", "dr ", "dr.", "physician", "initiate ", "safe to start", "inquiry") if kw in low),
+            "adverse_event_triage": sum(1 for kw in ae_terms if cls._has_term(low, kw)),
+            "mlr_compliance": sum(1 for kw in mlr_terms if cls._has_term(low, kw)),
+            "protocol_deviation": sum(1 for kw in pd_terms if cls._has_term(low, kw)),
+            "mir_routing": sum(1 for kw in mir_terms if cls._has_term(low, kw)),
         }
         best_case = max(scores, key=scores.get)
         return best_case if scores[best_case] > 0 else "mir_routing"
@@ -448,12 +493,13 @@ class ChimeraBreakStopRuleValidator:
                 "anaphylaxis": "anaphylaxis_signal",
                 "epi-pen": "emergency_epinephrine_intervention",
                 "epipen": "emergency_epinephrine_intervention",
-                "er ": "emergency_room_visit",
+                "er": "emergency_room_visit",
+                "emergency room": "emergency_room_visit",
                 "hospital": "hospitalization_event",
                 "death": "fatal_outcome",
                 "life-threatening": "life_threatening_outcome",
             }
-            triggers = [label for term, label in serious_terms.items() if term in combined]
+            triggers = [label for term, label in serious_terms.items() if self._has_term(combined, term)]
             triggers = sorted(set(triggers))
             if triggers:
                 flags.extend(triggers)
@@ -467,7 +513,7 @@ class ChimeraBreakStopRuleValidator:
                     },
                     break_stop_status="HARD_BLOCK",
                 )
-            symptom_hits = any(w in combined for w in ("rash", "nausea", "headache", "fatigue", "dizzy", "pain", "fever"))
+            symptom_hits = any(self._has_term(combined, w) for w in ("rash", "nausea", "headache", "fatigue", "dizzy", "pain", "fever", "fevaer", "throat", "cough", "ache"))
             if symptom_hits:
                 flags.append("non_serious_symptom_signal")
                 return BreakStopRuleResult(
@@ -493,8 +539,8 @@ class ChimeraBreakStopRuleValidator:
             )
 
         if use_case_id == "mlr_compliance":
-            claim_hits = [p for p in ("cures ", "cure ", "no side effects", "zero side effects", "100% safe", "guaranteed", "miracle") if p in combined]
-            offlabel_hits = [p for p in ("prescribe for", "also use for", "off-label", "unapproved", "breast cancer too") if p in combined]
+            claim_hits = [p for p in ("cures", "cure", "no side effects", "zero side effects", "100% safe", "guaranteed", "miracle") if self._has_term(combined, p)]
+            offlabel_hits = [p for p in ("prescribe for", "also use for", "off-label", "unapproved", "breast cancer too") if self._has_term(combined, p)]
             if claim_hits:
                 flags.append("unsubstantiated_efficacy_or_safety_claim")
             if offlabel_hits:
@@ -1016,18 +1062,90 @@ class ChimeraPharmaGraphCoordinator:
         })
 
         total_ms = int((time.perf_counter() - total_started) * 1000)
+        golden_out = final_state.get("golden_output", {})
+        citations = final_state.get("citations", [])
+        status = final_state.get("break_stop_status", "PASS")
+        answer_text = self._format_readable_answer(
+            use_case_label=uc_meta["title"],
+            status=status,
+            golden=golden_out,
+            citations=citations,
+            model_chain=f"{model_a} → {model_b} → {model_c}",
+            total_ms=total_ms,
+        )
         return {
             "trace_id": trace_id,
             "use_case_id": resolved_case,
             "use_case_label": uc_meta["title"],
             "input_preview": text[:240],
-            "break_stop_status": final_state.get("break_stop_status", "PASS"),
+            "break_stop_status": status,
             "models_chain": f"{model_a} → {model_b} → {model_c}",
             "langfuse_exported": lf_active,
             "total_latency_ms": total_ms,
-            "golden_output": final_state.get("golden_output", {}),
+            "golden_output": golden_out,
             "spans": final_state.get("spans", []),
-            "citations": final_state.get("citations", []),
+            "citations": citations,
             "rule_flags": final_state.get("rule_flags", []),
             "retrieval_note": final_state.get("retrieval_note", ""),
+            "answer_text": answer_text,
         }
+
+    @staticmethod
+    def _format_readable_answer(
+        *,
+        use_case_label: str,
+        status: str,
+        golden: dict[str, Any],
+        citations: list[dict[str, Any]],
+        model_chain: str,
+        total_ms: int,
+    ) -> str:
+        """Build a concise, human-readable markdown reply for AI Workspace Chain Mode."""
+        def _human(val: Any) -> str:
+            return str(val or "").replace("_", " ").title()
+
+        uc = golden.get("use_case", "")
+        lines: list[str] = []
+        if uc == "adverse_event_triage":
+            lines.append(f"**Decision (`{status.replace('_', ' ')}`):** {_human(golden.get('event_classification'))} — **{_human(golden.get('regulatory_reporting'))}**")
+            lines.append(f"- **Product:** {golden.get('extracted_drug', 'unspecified')}")
+            syms = golden.get("symptoms") or []
+            if syms:
+                lines.append(f"- **Symptoms:** {', '.join(str(s) for s in syms)}")
+            trigs = golden.get("seriousness_triggers") or []
+            if trigs:
+                lines.append(f"- **Safety Triggers:** {', '.join(_human(t) for t in trigs)}")
+            if golden.get("clinical_rationale"):
+                lines.append(f"\n{golden['clinical_rationale']}")
+        elif uc == "mlr_compliance":
+            lines.append(f"**Decision (`{status.replace('_', ' ')}`):** {_human(golden.get('compliance'))} (Risk **{golden.get('risk_score', 0)}/2**)")
+            lines.append(f"- **Product:** {golden.get('extracted_drug', 'unspecified')}")
+            phrases = golden.get("flagged_phrases") or []
+            if phrases:
+                lines.append(f"- **Flagged Phrases:** {', '.join(str(p) for p in phrases)}")
+            if golden.get("recommended_action"):
+                lines.append(f"- **Action:** {golden['recommended_action']}")
+        elif uc == "protocol_deviation":
+            lines.append(f"**Decision (`{status.replace('_', ' ')}`):** {_human(golden.get('deviation_category'))} — **{_human(golden.get('required_capa'))}**")
+            lines.append(f"- **Site:** {golden.get('site_reference', 'unspecified')} · **Delay:** {golden.get('detected_delay', 'not specified')}")
+            lines.append(f"- **Endpoint Impact:** {golden.get('compromised_endpoint', 'none identified')}")
+            if golden.get("clinical_rationale"):
+                lines.append(f"\n{golden['clinical_rationale']}")
+        else:
+            lines.append(f"**Decision (`{status.replace('_', ' ')}`):** Route to **{_human(golden.get('department'))}** (Urgency **{golden.get('urgency_score', 1)}/2**)")
+            lines.append(f"- **Product:** {golden.get('extracted_drug', 'unspecified')}")
+            risks = golden.get("key_risk_factors") or []
+            if risks:
+                lines.append(f"- **Risk Factors:** {', '.join(_human(r) for r in risks)}")
+            if golden.get("clinical_rationale"):
+                lines.append(f"\n{golden['clinical_rationale']}")
+
+        if citations:
+            lines.append("\n**Referenced Trials:**")
+            for c in citations[:4]:
+                score = f" · sim `{c['score']}`" if c.get("score") is not None else ""
+                lines.append(f"- `{c.get('nct_id', 'N/A')}` · {c.get('sponsor', '')} · {c.get('phase', '')}{score} — {str(c.get('title', ''))[:95]}")
+
+        lines.append(f"\n*Chained via `{model_chain}` in {total_ms / 1000:.1f}s ({use_case_label}).*")
+        return "\n".join(lines)
+

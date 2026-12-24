@@ -935,7 +935,10 @@ def make_handler(app: ChimeraSovereignApp):
                     emit=emit,
                 )
                 saved = app.storage.record_pharma_trace(result)
-                self._write_sse("done", {"trace": saved})
+                self._write_sse("done", {
+                    "trace": saved,
+                    "answer_text": str(result.get("answer_text") or ""),
+                })
             except Exception as exc:
                 self._write_sse("error", {"error": str(exc)})
 
