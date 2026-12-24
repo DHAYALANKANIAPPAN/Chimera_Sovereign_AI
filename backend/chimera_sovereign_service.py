@@ -355,6 +355,7 @@ class ChimeraSovereignApp:
             "is_external": is_external,
             "evaluation": evaluation,
             "outbound_messages": outbound_messages,
+            "allow_think": bool(payload.get("allow_think")),
         }, None
 
     @staticmethod
@@ -791,9 +792,13 @@ def make_handler(app: ChimeraSovereignApp):
             full_chunks: list[str] = []
             final_meta = {"latency_ms": 0, "prompt_tokens": 0, "completion_tokens": 0}
 
-            for chunk in app.gateway.chat_stream(model=model, messages=outbound_messages, temperature=temperature):
+            allow_think = bool(ctx.get("allow_think"))
+            for chunk in app.gateway.chat_stream(model=model, messages=outbound_messages, temperature=temperature, allow_think=allow_think):
                 ctype = chunk.get("type")
-                if ctype == "token":
+                if ctype == "thinking":
+                    if not self._write_sse("thinking", {"text": str(chunk.get("text") or "")}):
+                        return
+                elif ctype == "token":
                     if ttft_ms is None:
                         ttft_ms = int((time.perf_counter() - started) * 1000)
                     text = str(chunk.get("text") or "")

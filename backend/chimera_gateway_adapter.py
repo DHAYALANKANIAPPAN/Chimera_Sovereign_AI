@@ -252,8 +252,9 @@ class ChimeraGatewayAdapter:
         messages: list[dict[str, str]],
         temperature: float = 0.4,
         timeout_sec: float = 180.0,
+        allow_think: bool = False,
     ):
-        """Yield streamed token chunks from local Ollama POST /api/chat (NDJSON)."""
+        """Yield streamed token & thinking chunks from local Ollama POST /api/chat (NDJSON)."""
         url = f"{self.base_host}/api/chat"
         payload_dict: dict[str, Any] = {
             "model": model,
@@ -262,7 +263,7 @@ class ChimeraGatewayAdapter:
             "keep_alive": "5m",
             "options": {"temperature": temperature},
         }
-        if "qwen3" in model.lower():
+        if "qwen3" in model.lower() and not allow_think:
             payload_dict["think"] = False
         payload = json.dumps(payload_dict).encode("utf-8")
 
@@ -290,6 +291,9 @@ class ChimeraGatewayAdapter:
                         yield {"type": "error", "error": str(chunk["error"])}
                         return
                     msg = chunk.get("message") or {}
+                    thinking = str(msg.get("thinking") or "")
+                    if thinking:
+                        yield {"type": "thinking", "text": thinking}
                     token = str(msg.get("content") or "")
                     if token:
                         yield {"type": "token", "text": token}
