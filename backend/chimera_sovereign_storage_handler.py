@@ -1,0 +1,463 @@
+"""
+File:    backend/chimera_sovereign_storage_handler.py
+Project: Chimera Sovereign AI
+Purpose: Thread-safe SQLite persistence handler with ZERO mock/fake seed data.
+         Dependencies, alerts, registered models, audit logs, and continuity
+         runs all start empty and reflect only real user actions and real events.
+         Only standard policy templates (0 hits) and scenario definitions exist
+         initially so the rules engine and simulator are immediately usable.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+def utc_now_iso() -> str:
+    """Return an ISO-8601 UTC timestamp string."""
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+class ChimeraSovereignStorageHandler:
+    """Manages SQLite tables for the Chimera Sovereign AI control plane."""
+
+    def __init__(self, db_path: Path | None = None) -> None:
+        self.db_path = db_path or (Path(__file__).resolve().parent / "chimera_sovereign_data.db")
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._initialize_schema()
+        self._seed_config_templates_if_empty()
+
+    def _initialize_schema(self) -> None:
+        with self._lock:
+            self._conn.executescript(
+                """
+                PRAGMA journal_mode=WAL;
+
+                CREATE TABLE IF NOT EXISTS dependencies (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    layer TEXT NOT NULL,
+                    foreign_reach TEXT NOT NULL DEFAULT 'None',
+                    exit_time_days INTEGER NOT NULL DEFAULT 14,
+                    risk TEXT NOT NULL DEFAULT 'Low',
+                    used_by TEXT NOT NULL DEFAULT 'Internal',
+                    replacement TEXT NOT NULL DEFAULT 'None',
+                    owner TEXT NOT NULL DEFAULT 'Unassigned',
+                    exit_plan_ready INTEGER NOT NULL DEFAULT 0,
+                    exit_plan_note TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS policies (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    condition_type TEXT NOT NULL,
+                    action_rule TEXT NOT NULL,
+                    hits_count INTEGER NOT NULL DEFAULT 0,
+                    enforcement TEXT NOT NULL DEFAULT 'Monitor',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS dismissed_alerts (
+                    alert_key TEXT PRIMARY KEY,
+                    dismissed_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS registered_models (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    location TEXT NOT NULL,
+                    weight_type TEXT NOT NULL,
+                    sovereign INTEGER NOT NULL DEFAULT 1,
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS audit_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp TEXT NOT NULL,
+                    model_name TEXT NOT NULL,
+                    data_category TEXT NOT NULL,
+                    protection_note TEXT NOT NULL,
+                    policy_decision TEXT NOT NULL,
+                    routing_label TEXT NOT NULL,
+                    sovereign INTEGER NOT NULL DEFAULT 1,
+                    latency_ms INTEGER NOT NULL DEFAULT 0,
+                    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                    completion_tokens INTEGER NOT NULL DEFAULT 0,
+                    prompt_preview TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS continuity_scenarios (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scenario_key TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS continuity_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scenario_id INTEGER,
+                    scenario_name TEXT NOT NULL,
+                    services_running_pct INTEGER NOT NULL,
+                    recovery_days INTEGER NOT NULL,
+                    risk_exposure TEXT NOT NULL,
+                    run_log_json TEXT NOT NULL,
+                    gaps_json TEXT NOT NULL,
+                    run_by TEXT NOT NULL DEFAULT 'Local Lab',
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+            self._conn.commit()
+
+    def _seed_config_templates_if_empty(self) -> None:
+        """Seed only active rule configs and scenario definitions (zero fake data/events)."""
+        now = utc_now_iso()
+        with self._lock:
+            pol_count = self._conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0]
+            if pol_count == 0:
+                self._conn.executemany(
+                    "INSERT INTO policies (condition_type, action_rule, hits_count, enforcement, created_at) VALUES (?, ?, 0, ?, ?)",
+                    [
+                        ("Personal data", "Keep on premises", "Enforce", now),
+                        ("Account numbers", "Mask before sending", "Enforce", now),
+                        ("Source code", "Keep on premises", "Enforce", now),
+                        ("Customer prompts", "Never train external models", "Enforce", now),
+                        ("Health records", "Keep on premises", "Enforce", now),
+                        ("Public content", "Allow external models", "Monitor", now),
+                    ],
+                )
+
+            scen_count = self._conn.execute("SELECT COUNT(*) FROM continuity_scenarios").fetchone()[0]
+            if scen_count == 0:
+                self._conn.executemany(
+                    "INSERT INTO continuity_scenarios (scenario_key, name, description, created_at) VALUES (?, ?, ?, ?)",
+                    [
+                        ("model_revoked", "Model access revoked", "External model API stops responding immediately.", now),
+                        ("legal_order", "Legal data order", "Foreign provider compelled to disclose stored data.", now),
+                        ("price_shock", "Price shock", "External API token prices triple overnight.", now),
+                        ("cloud_cutoff", "Cloud region cut off", "Primary cloud platform becomes unreachable.", now),
+                    ],
+                )
+
+            self._conn.commit()
+
+    # ------------------------------------------------------------------
+    # Dashboard & Summary (Strictly Real Data)
+    # ------------------------------------------------------------------
+    def get_dashboard_metrics(self) -> dict[str, Any]:
+        with self._lock:
+            deps = [dict(r) for r in self._conn.execute("SELECT * FROM dependencies ORDER BY id").fetchall()]
+            policies = [dict(r) for r in self._conn.execute("SELECT * FROM policies ORDER BY id").fetchall()]
+            logs = [dict(r) for r in self._conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 200").fetchall()]
+            dismissed = {r[0] for r in self._conn.execute("SELECT alert_key FROM dismissed_alerts").fetchall()}
+
+        total_deps = len(deps)
+        exit_ready = sum(1 for d in deps if d["exit_plan_ready"])
+        total_policies = len(policies)
+        enforced_policies = sum(1 for p in policies if str(p["enforcement"]).lower() == "enforce")
+
+        total_reqs = len(logs)
+        sovereign_reqs = sum(1 for log in logs if log["sovereign"] and log["policy_decision"] != "Blocked")
+        blocked_reqs = sum(1 for log in logs if log["policy_decision"] == "Blocked")
+        sovereign_pct = round((sovereign_reqs / total_reqs) * 100) if total_reqs else None
+
+        # Only build real traffic buckets from actual logged requests.
+        traffic_buckets = self._build_traffic_buckets(logs)
+
+        # Real per-model latency summary computed strictly from audit_logs.
+        model_stats: dict[str, dict[str, Any]] = {}
+        for log in logs:
+            name = log["model_name"]
+            entry = model_stats.setdefault(name, {"count": 0, "blocked": 0, "latencies": []})
+            entry["count"] += 1
+            if log["policy_decision"] == "Blocked":
+                entry["blocked"] += 1
+            if log["latency_ms"] > 0 and log["policy_decision"] != "Blocked":
+                entry["latencies"].append(int(log["latency_ms"]))
+
+        model_activity = [
+            {
+                "model_name": name,
+                "requests": stats["count"],
+                "blocked": stats["blocked"],
+                "avg_latency_ms": round(sum(stats["latencies"]) / len(stats["latencies"])) if stats["latencies"] else None,
+            }
+            for name, stats in model_stats.items()
+        ]
+
+        return {
+            "dependencies": deps,
+            "total_dependencies": total_deps,
+            "exit_ready_count": exit_ready,
+            "enforced_policies": enforced_policies,
+            "total_policies": total_policies,
+            "total_requests": total_reqs,
+            "blocked_requests": blocked_reqs,
+            "sovereign_pct": sovereign_pct,
+            "traffic_buckets": traffic_buckets,
+            "model_activity": model_activity,
+            "dismissed_alerts": dismissed,
+        }
+
+    @staticmethod
+    def _build_traffic_buckets(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        bucket_count = 6
+        if not logs:
+            return []
+        ordered = list(reversed(logs))
+        buckets = [{"label": f"#{i+1}", "sovereign": 0, "external": 0} for i in range(bucket_count)]
+        for idx, item in enumerate(ordered):
+            b_idx = min(bucket_count - 1, int(idx * bucket_count / max(len(ordered), 1)))
+            if item["sovereign"] and item["policy_decision"] != "Blocked":
+                buckets[b_idx]["sovereign"] += 1
+            else:
+                buckets[b_idx]["external"] += 1
+        return buckets
+
+    def dismiss_alert(self, alert_key: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO dismissed_alerts (alert_key, dismissed_at) VALUES (?, ?)",
+                (alert_key, utc_now_iso()),
+            )
+            self._conn.commit()
+
+    # ------------------------------------------------------------------
+    # Dependencies CRUD
+    # ------------------------------------------------------------------
+    def list_dependencies(self, layer: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            if layer and layer.lower() != "all":
+                rows = self._conn.execute(
+                    "SELECT * FROM dependencies WHERE LOWER(layer) = LOWER(?) ORDER BY id DESC",
+                    (layer,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute("SELECT * FROM dependencies ORDER BY id DESC").fetchall()
+            return [dict(r) for r in rows]
+
+    def add_dependency(self, payload: dict[str, Any]) -> dict[str, Any]:
+        values = (
+            str(payload.get("name", "")).strip() or "Unnamed dependency",
+            str(payload.get("layer", "Model")).strip(),
+            str(payload.get("foreign_reach", "None")).strip() or "None",
+            max(0, int(payload.get("exit_time_days") or 14)),
+            str(payload.get("risk", "Low")).strip() or "Low",
+            str(payload.get("used_by", "Internal")).strip() or "Internal",
+            str(payload.get("replacement", "None")).strip() or "None",
+            str(payload.get("owner", "Unassigned")).strip() or "Unassigned",
+            1 if payload.get("exit_plan_ready") else 0,
+            str(payload.get("exit_plan_note", "")).strip(),
+            utc_now_iso(),
+        )
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO dependencies (
+                    name, layer, foreign_reach, exit_time_days, risk,
+                    used_by, replacement, owner, exit_plan_ready,
+                    exit_plan_note, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                values,
+            )
+            self._conn.commit()
+            row = self._conn.execute("SELECT * FROM dependencies WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+    def mark_exit_plan_ready(self, dep_id: int, note: str = "") -> dict[str, Any] | None:
+        with self._lock:
+            existing = self._conn.execute("SELECT * FROM dependencies WHERE id = ?", (dep_id,)).fetchone()
+            if not existing:
+                return None
+            clean_note = note.strip() or f"Exit plan marked ready ({existing['replacement']}) on {utc_now_iso()[:10]}."
+            self._conn.execute(
+                "UPDATE dependencies SET exit_plan_ready = 1, exit_plan_note = ? WHERE id = ?",
+                (clean_note, dep_id),
+            )
+            self._conn.commit()
+            row = self._conn.execute("SELECT * FROM dependencies WHERE id = ?", (dep_id,)).fetchone()
+            return dict(row)
+
+    def delete_dependency(self, dep_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM dependencies WHERE id = ?", (dep_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Policies CRUD & Hit Tracking
+    # ------------------------------------------------------------------
+    def list_policies(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM policies ORDER BY id ASC").fetchall()
+            return [dict(r) for r in rows]
+
+    def add_policy(self, condition_type: str, action_rule: str) -> dict[str, Any]:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO policies (condition_type, action_rule, hits_count, enforcement, created_at) VALUES (?, ?, 0, 'Monitor', ?)",
+                (condition_type.strip(), action_rule.strip(), utc_now_iso()),
+            )
+            self._conn.commit()
+            row = self._conn.execute("SELECT * FROM policies WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+    def toggle_policy_enforcement(self, policy_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            existing = self._conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+            if not existing:
+                return None
+            next_mode = "Monitor" if str(existing["enforcement"]).lower() == "enforce" else "Enforce"
+            self._conn.execute("UPDATE policies SET enforcement = ? WHERE id = ?", (next_mode, policy_id))
+            self._conn.commit()
+            row = self._conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+            return dict(row)
+
+    def delete_policy(self, policy_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM policies WHERE id = ?", (policy_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def increment_policy_hits(self, policy_ids: list[int]) -> None:
+        if not policy_ids:
+            return
+        with self._lock:
+            self._conn.executemany(
+                "UPDATE policies SET hits_count = hits_count + 1 WHERE id = ?",
+                [(pid,) for pid in policy_ids],
+            )
+            self._conn.commit()
+
+    # ------------------------------------------------------------------
+    # Registered Models (User-added only — zero mock models)
+    # ------------------------------------------------------------------
+    def list_registered_models(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM registered_models ORDER BY sovereign DESC, id ASC").fetchall()
+            return [dict(r) for r in rows]
+
+    def register_model(self, payload: dict[str, Any]) -> dict[str, Any]:
+        name = str(payload.get("name", "")).strip()
+        location = str(payload.get("location", "127.0.0.1:11434")).strip()
+        weight_type = str(payload.get("weight_type", "Open weight")).strip()
+        sovereign = 1 if payload.get("sovereign", True) else 0
+        notes = str(payload.get("notes", "")).strip()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO registered_models (name, location, weight_type, sovereign, notes, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    location=excluded.location,
+                    weight_type=excluded.weight_type,
+                    sovereign=excluded.sovereign,
+                    notes=excluded.notes
+                """,
+                (name, location, weight_type, sovereign, notes, utc_now_iso()),
+            )
+            self._conn.commit()
+            row = self._conn.execute("SELECT * FROM registered_models WHERE name = ?", (name,)).fetchone()
+            return dict(row)
+
+    # ------------------------------------------------------------------
+    # Audit Logs
+    # ------------------------------------------------------------------
+    def record_audit_log(self, entry: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO audit_logs (
+                    timestamp, model_name, data_category, protection_note,
+                    policy_decision, routing_label, sovereign, latency_ms,
+                    prompt_tokens, completion_tokens, prompt_preview
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utc_now_iso(),
+                    str(entry.get("model_name", "")),
+                    str(entry.get("data_category", "Public content")),
+                    str(entry.get("protection_note", "")),
+                    str(entry.get("policy_decision", "Allowed")),
+                    str(entry.get("routing_label", "")),
+                    1 if entry.get("sovereign", True) else 0,
+                    int(entry.get("latency_ms") or 0),
+                    int(entry.get("prompt_tokens") or 0),
+                    int(entry.get("completion_tokens") or 0),
+                    str(entry.get("prompt_preview", ""))[:120],
+                ),
+            )
+            self._conn.commit()
+            row = self._conn.execute("SELECT * FROM audit_logs WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+    def list_audit_logs(self, limit: int = 100) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(500, int(limit)))
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (safe_limit,)).fetchall()
+            return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Continuity Scenarios & Runs
+    # ------------------------------------------------------------------
+    def list_scenarios(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM continuity_scenarios ORDER BY id ASC").fetchall()
+            return [dict(r) for r in rows]
+
+    def add_scenario(self, name: str, description: str, scenario_key: str = "custom") -> dict[str, Any]:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO continuity_scenarios (scenario_key, name, description, created_at) VALUES (?, ?, ?, ?)",
+                (scenario_key.strip() or "custom", name.strip(), description.strip(), utc_now_iso()),
+            )
+            self._conn.commit()
+            row = self._conn.execute("SELECT * FROM continuity_scenarios WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+    def record_continuity_run(self, result: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO continuity_runs (
+                    scenario_id, scenario_name, services_running_pct, recovery_days,
+                    risk_exposure, run_log_json, gaps_json, run_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    result.get("scenario_id"),
+                    str(result.get("scenario_name", "")),
+                    int(result.get("services_running_pct") or 0),
+                    int(result.get("recovery_days") or 0),
+                    str(result.get("risk_exposure", "Medium")),
+                    json.dumps(result.get("run_log") or []),
+                    json.dumps(result.get("gaps") or []),
+                    "Local Lab",
+                    utc_now_iso(),
+                ),
+            )
+            self._conn.commit()
+            row = self._conn.execute("SELECT * FROM continuity_runs WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return self._hydrate_run_row(row)
+
+    def list_continuity_runs(self, limit: int = 12) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM continuity_runs ORDER BY id DESC LIMIT ?", (max(1, min(50, limit)),)).fetchall()
+            return [self._hydrate_run_row(r) for r in rows]
+
+    @staticmethod
+    def _hydrate_run_row(row: sqlite3.Row) -> dict[str, Any]:
+        data = dict(row)
+        data["run_log"] = json.loads(data.pop("run_log_json", "[]"))
+        data["gaps"] = json.loads(data.pop("gaps_json", "[]"))
+        return data

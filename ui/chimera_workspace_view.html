@@ -1,325 +1,535 @@
 <!DOCTYPE html>
 <!--
   File:    ui/chimera_workspace_view.html
-  Project: Chimera Local AI Workspace
-  Purpose: Primary workspace view shell (topbar, collapsible conversation history sidebar,
-           hero welcome screen, active chat thread, model registry view, team docs view,
-           and localStorage-backed endpoint settings drawer).
-  Pairs:   chimera_workspace_theme.css (styles) & chimera_workspace_controller.js (logic)
+  Project: Chimera Sovereign AI
+  Purpose: Original light-theme control plane uniting all 5 Sovereign AI modules:
+           Dashboard, Model Gateway (live Ollama chat + 5-step trace),
+           Dependencies, Policies, and Continuity Tests.
+  Pairs:   chimera_workspace_theme.css & chimera_workspace_controller.js
 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Chimera — Local AI Workspace</title>
-  <meta name="description" content="Private, local-first Chimera AI Workspace for your engineering team." />
+  <title>Chimera Sovereign AI</title>
   <link rel="icon" type="image/svg+xml" href="assets/chimera_brand_mark.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="chimera_workspace_theme.css" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="chimera_workspace_theme.css?v=9" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- Top Navigation Bar -->
-    <header class="topbar">
-      <div class="topbar-left">
-        <button class="icon-btn" id="sidebarToggleBtn" type="button" aria-label="Toggle sidebar" title="Toggle sidebar">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="4" width="18" height="16" rx="2"/>
-            <line x1="9" y1="4" x2="9" y2="20"/>
-          </svg>
-        </button>
+  <div class="shell">
+    <div class="backdrop" id="mobileBackdrop"></div>
 
-        <button class="brand-link" id="brandHomeBtn" type="button" aria-label="Chimera home">
-          <img class="brand-mark" src="assets/chimera_brand_mark.svg" alt="Chimera logo" />
-          <span class="brand-text">
-            <span class="brand-wordmark">CHIMERA</span>
-            <span class="brand-tagline">Built on Trust, Building Tech</span>
-          </span>
-        </button>
+    <!-- Light Chimera Left Rail -->
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="brand" style="justify-content:space-between;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div class="brand-logo-wrap">
+            <img class="brand-logo" src="assets/chimera_brand_mark.svg" alt="Chimera logo" />
+            <svg class="santa-cap" viewBox="0 0 64 46" fill="none" aria-hidden="true">
+              <path d="M12 31C16 14 27 5 42 7C49 8 54 12 57 18C52 16 46 16 42 20C38 24 39 29 41 31H12Z" fill="#DC2626"/>
+              <path d="M18 26C22 15 30 9 41 10" stroke="#EF4444" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
+              <rect x="8" y="28" width="38" height="10" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+              <circle cx="57" cy="20" r="5.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-name">CHIMERA</div>
+            <div class="brand-sub">Sovereign AI</div>
+          </div>
+        </div>
+        <div class="brand-actions">
+          <button class="snow-toggle-btn" id="snowToggleBtn" type="button" aria-label="Toggle winter snow" aria-pressed="false" title="Toggle winter snow">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="12" y1="2" x2="12" y2="22"/>
+              <line x1="2" y1="12" x2="22" y2="12"/>
+              <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
+              <line x1="19.07" y1="4.93" x2="4.93" y2="19.07"/>
+              <polyline points="9 5 12 8 15 5"/>
+              <polyline points="9 19 12 16 15 19"/>
+            </svg>
+          </button>
+          <button class="icon-btn sidebar-close-btn" id="sidebarCloseBtn" type="button" aria-label="Close sidebar" title="Close sidebar">×</button>
+        </div>
       </div>
 
-      <nav class="topbar-nav" aria-label="Workspace navigation">
-        <button class="nav-tab active" data-view="workspace" type="button">Workspace</button>
-        <button class="nav-tab" data-view="models" type="button">Models</button>
-        <button class="nav-tab" data-view="docs" type="button">Docs</button>
+      <nav class="nav-list">
+        <button class="nav-item active" data-nav="dashboard" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>Dashboard</span>
+        </button>
+
+        <button class="nav-item" data-nav="workspace" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+          <span>AI Workspace</span>
+        </button>
+
+        <button class="nav-item" data-nav="gateway" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Model Gateway</span>
+        </button>
+
+        <button class="nav-item" data-nav="models" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+          <span>Models</span>
+        </button>
+
+        <button class="nav-item" data-nav="dependencies" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><line x1="10.5" y1="7.5" x2="6.5" y2="16.5"/><line x1="13.5" y1="7.5" x2="17.5" y2="16.5"/></svg>
+          <span>Dependencies</span>
+        </button>
+
+        <button class="nav-item" data-nav="policies" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>Policies</span>
+        </button>
+
+        <button class="nav-item" data-nav="continuity" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Continuity Tests</span>
+        </button>
       </nav>
 
-      <div class="topbar-right">
-        <button class="status-pill" id="statusPillBtn" type="button" title="Configure model connection">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span class="status-text" id="statusText">Preview Mode</span>
-        </button>
+      <button class="btn-secondary btn-sm" id="openSettingsBtn" type="button" style="width:100%;">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Gateway Settings</span>
+      </button>
+    </aside>
 
-        <button class="icon-btn" id="openSettingsBtn" type="button" aria-label="Open settings" title="Settings">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-          </svg>
-        </button>
-
-        <button class="btn-primary" id="topNewChatBtn" type="button">
-          <span>New Chat</span>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="5" y1="12" x2="19" y2="12"/>
-            <polyline points="12 5 19 12 12 19"/>
-          </svg>
-        </button>
-      </div>
-    </header>
-
-    <!-- Main Body -->
-    <div class="workspace-body">
-      <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
-
-      <!-- Collapsible Sidebar -->
-      <aside class="sidebar" id="sidebar" aria-label="Conversation history">
-        <button class="sidebar-new-btn" id="sidebarNewChatBtn" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="12" y1="5" x2="12" y2="19"/>
-            <line x1="5" y1="12" x2="19" y2="12"/>
-          </svg>
-          <span>New Conversation</span>
-        </button>
-
-        <div class="search-box">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8"/>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
-          </svg>
-          <input class="search-input" id="searchInput" type="search" placeholder="Search chats (Ctrl+K)" aria-label="Search conversations" />
-        </div>
-
-        <div class="history-scroll" id="historyList"></div>
-
-        <div class="sidebar-footer">
-          <div class="hw-card">
-            <div class="hw-card-top">
-              <span>Local Baseline</span>
-              <span class="hw-badge" id="sidebarModelBadge">3B Q4</span>
-            </div>
-            <div class="hw-card-meta">16 GB RAM · 4-Core CPU · Localhost</div>
+    <!-- Main Column -->
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn" id="mobileMenuBtn" type="button" aria-label="Toggle sidebar" title="Toggle sidebar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div>
+            <h1 class="page-title" id="topbarTitle">Dashboard</h1>
+            <div class="page-sub" id="topbarSub">Real host telemetry, Ollama inventory, and SQLite audit state</div>
           </div>
         </div>
-      </aside>
 
-      <!-- Main Pane -->
-      <main class="main-pane">
-        <div class="hero-radial" aria-hidden="true"></div>
-        <img class="hero-watermark" src="assets/chimera_brand_mark.svg" alt="" aria-hidden="true" />
+        <div class="topbar-right">
+          <input class="search-input" id="globalSearch" type="search" placeholder="Filter tables & models…" aria-label="Filter items" />
+          <button class="btn-secondary btn-sm" id="refreshBtn" type="button">Refresh</button>
+          <button class="btn-primary" id="topbarActionBtn" type="button">+ Add Dependency</button>
+        </div>
+      </header>
 
-        <!-- WORKSPACE VIEW -->
-        <section class="view-panel" id="view-workspace" aria-label="Chat workspace">
-          <div class="chat-scroll" id="chatScroll">
-            <!-- Hero Welcome State -->
-            <div class="hero-view" id="heroView">
-              <div class="hero-pill">
-                <span class="hero-pill-icon">
-                  <img src="assets/chimera_brand_mark.svg" alt="" />
-                </span>
-                <span class="hero-pill-label">AI-Led Local Workspace</span>
-              </div>
-
-              <h1 class="hero-title">
-                Built for scale
-                <span class="accent">Designed for what’s next</span>
-              </h1>
-
-              <p class="hero-subtitle">
-                A private, local-first AI workspace for your team — crafted to connect seamlessly to Ollama when you’re ready. Explore the interface in preview mode today.
-              </p>
-
-              <div class="hero-actions">
-                <button class="btn-primary btn-lg" id="heroStartBtn" type="button">
-                  <span>Start a Conversation</span>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <line x1="5" y1="12" x2="19" y2="12"/>
-                    <polyline points="12 5 19 12 12 19"/>
-                  </svg>
-                </button>
-                <button class="btn-secondary btn-lg" id="heroConfigBtn" type="button">
-                  <span>Connection Settings</span>
-                </button>
-              </div>
-
-              <div class="starter-grid">
-                <button class="starter-card" type="button" data-prompt="Review a bash sync_models.sh script for edge cases, CRLF handling, and injection safety.">
-                  <span class="starter-icon">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <polyline points="16 18 22 12 16 6"/>
-                      <polyline points="8 6 2 12 8 18"/>
-                    </svg>
-                  </span>
-                  <span class="starter-title">Code &amp; Debug</span>
-                  <span class="starter-desc">Refactor scripts, trace bugs, and catch edge cases before pushing.</span>
-                  <span class="starter-arrow">Try prompt →</span>
-                </button>
-
-                <button class="starter-card" type="button" data-prompt="Design a conflict-free Git workflow for two developers sharing a local Ollama models.txt file.">
-                  <span class="starter-icon">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <circle cx="18" cy="18" r="3"/>
-                      <circle cx="6" cy="6" r="3"/>
-                      <path d="M6 21V9a9 9 0 0 0 9 9"/>
-                    </svg>
-                  </span>
-                  <span class="starter-title">System Design</span>
-                  <span class="starter-desc">Architect hooks, APIs, and clean team workflows that scale.</span>
-                  <span class="starter-arrow">Try prompt →</span>
-                </button>
-
-                <button class="starter-card" type="button" data-prompt="Write a concise onboarding checklist for a teammate connecting their UI to http://localhost:11434/v1.">
-                  <span class="starter-icon">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                      <polyline points="14 2 14 8 20 8"/>
-                      <line x1="16" y1="13" x2="8" y2="13"/>
-                      <line x1="16" y1="17" x2="8" y2="17"/>
-                    </svg>
-                  </span>
-                  <span class="starter-title">Docs &amp; Summaries</span>
-                  <span class="starter-desc">Turn technical notes into crisp checklists and runbooks.</span>
-                  <span class="starter-arrow">Try prompt →</span>
-                </button>
-
-                <button class="starter-card" type="button" data-prompt="Show an example SQL query to analyze daily local model latency and token usage per developer.">
-                  <span class="starter-icon">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <ellipse cx="12" cy="5" rx="9" ry="3"/>
-                      <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/>
-                      <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
-                    </svg>
-                  </span>
-                  <span class="starter-title">SQL &amp; Data</span>
-                  <span class="starter-desc">Draft queries, benchmark prompts, and inspect request logs.</span>
-                  <span class="starter-arrow">Try prompt →</span>
-                </button>
-              </div>
+      <main class="content" id="contentArea">
+        <!-- 1. DASHBOARD VIEW -->
+        <section class="view" id="view-dashboard">
+          <div class="kpi-grid">
+            <div class="kpi-card highlight">
+              <div class="kpi-label">Local Models Ready</div>
+              <div class="kpi-value"><span id="kpiScore" style="font-size:32px;color:var(--ink);font-weight:800;">0</span> <span id="kpiScoreTotal">/ 0</span></div>
+              <div class="kpi-note warn" id="kpiScoreNote">Compared against models.txt</div>
             </div>
-
-            <!-- Messages Thread -->
-            <div class="messages-wrap hidden" id="messagesWrap"></div>
+            <div class="kpi-card">
+              <div class="kpi-label">AI Requests Logged</div>
+              <div class="kpi-value" id="kpiRequests">0</div>
+              <div class="kpi-note" id="kpiBlockedNote">0 blocked · real SQLite count</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Sovereign Traffic Share</div>
+              <div class="kpi-value" id="kpiSovereignPct">—</div>
+              <div class="progress-track"><div class="progress-fill" id="kpiSovereignBar" style="width:0%;"></div></div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Dependencies With Exit Plan</div>
+              <div class="kpi-value"><span id="kpiExitReady" style="font-size:30px;color:var(--ink);font-weight:800;">0</span> <span id="kpiExitTotal">/ 0</span></div>
+              <div class="kpi-note" id="kpiExitGap">No dependencies added yet</div>
+            </div>
           </div>
 
-          <!-- Sticky Composer -->
-          <div class="composer-dock">
-            <form class="composer-card" id="composerForm">
-              <textarea
-                class="composer-input"
-                id="composerInput"
-                rows="1"
-                placeholder="Ask Chimera anything… (model connection can be enabled later in Settings)"
-                aria-label="Message input"
-              ></textarea>
-              <div class="composer-bar">
-                <div class="composer-left">
-                  <button class="model-chip" id="composerModelChip" type="button" title="Change model or endpoint">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <rect x="4" y="4" width="16" height="16" rx="3"/>
-                      <rect x="9" y="9" width="6" height="6" rx="1"/>
-                    </svg>
-                    <span id="composerModelLabel">qwen2.5-coder:3b</span>
-                  </button>
-                  <span class="composer-hint" id="composerModeHint">Preview response · Enter to send</span>
+          <div class="dash-grid">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Logged Request Traffic</h2>
+                  <p class="card-sub">Only real requests sent through Model Gateway appear here</p>
                 </div>
-                <button class="send-btn" id="sendBtn" type="submit" aria-label="Send message" disabled>
-                  <svg id="sendIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <line x1="12" y1="19" x2="12" y2="5"/>
-                    <polyline points="5 12 12 5 19 12"/>
-                  </svg>
-                  <svg id="stopIcon" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <rect x="6" y="6" width="12" height="12" rx="2"/>
-                  </svg>
-                </button>
+                <div class="chart-legend">
+                  <span><span class="legend-swatch" style="background:var(--sov);"></span>Sovereign</span>
+                  <span><span class="legend-swatch" style="background:var(--brand);"></span>External / Blocked</span>
+                </div>
               </div>
-            </form>
-            <div class="composer-footnote">
-              UI Preview Mode is active — Ollama endpoint is pre-configured for later connection without modifying repo files.
+              <div class="traffic-chart" id="trafficChart"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Live System Alerts</h2>
+                  <p class="card-sub" id="openAlertCount">Checking…</p>
+                </div>
+              </div>
+              <div class="alert-list" id="alertsList"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head" style="margin-bottom:10px;">
+              <div>
+                <h2 class="card-title">Host Hardware Snapshot</h2>
+                <p class="card-sub">Live values read directly from this machine</p>
+              </div>
+            </div>
+            <div class="hw-strip" id="hostTelemetryBody"></div>
+          </div>
+        </section>
+
+        <!-- 2. AI WORKSPACE VIEW (History rail + Claude-style centered chat + snow cap + attach + model + voice) -->
+        <section class="view workspace-view claude-font hidden" id="view-workspace">
+          <div class="ws-layout">
+            <!-- Inner left rail: fills empty space with New Chat + saved Chat History -->
+            <aside class="ws-history-rail" aria-label="Workspace chat history">
+              <button class="ws-new-chat-btn" id="wsClearBtn" type="button">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span>New Chat</span>
+              </button>
+              <div class="ws-history-label">Recent Chats</div>
+              <div class="ws-history-list" id="wsHistoryList"></div>
+            </aside>
+
+            <!-- Main Claude-style calm chat canvas -->
+            <div class="ws-main is-empty" id="wsMain">
+              <div class="ws-thread" id="wsChatThread"></div>
+
+              <div class="ws-composer-anchor">
+                <form class="ws-composer-card" id="wsComposerForm">
+                  <!-- Soft frosty snow cap perched on top of composer when Snow is ON -->
+                  <svg class="composer-snow-cap" viewBox="0 0 600 18" preserveAspectRatio="none" aria-hidden="true">
+                    <path d="M0 16 C28 5, 62 3, 98 9 C132 14, 168 4, 210 6 C250 8, 286 15, 330 8 C374 2, 412 10, 452 7 C498 3, 548 6, 600 15 L600 18 L0 18 Z" fill="#F0F9FF"/>
+                    <path d="M0 16 C28 5, 62 3, 98 9 C132 14, 168 4, 210 6 C250 8, 286 15, 330 8 C374 2, 412 10, 452 7 C498 3, 548 6, 600 15" stroke="#BAE6FD" stroke-width="1.6" fill="none"/>
+                  </svg>
+
+                  <div class="ws-file-chips hidden" id="wsFileChips"></div>
+                  <textarea
+                    class="ws-textarea claude-font"
+                    id="wsInput"
+                    rows="2"
+                    placeholder="How can I help you today?"
+                    aria-label="Message AI Workspace"
+                  ></textarea>
+
+                  <div class="ws-composer-toolbar">
+                    <div class="ws-tool-group">
+                      <input id="wsFileInput" type="file" multiple class="hidden" aria-hidden="true" />
+                      <button class="ws-attach-btn" id="wsAttachBtn" type="button" title="Insert text or code file" aria-label="Insert file">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                      </button>
+                    </div>
+
+                    <div class="ws-tool-group">
+                      <div class="ws-model-pill" title="Select model or Auto Smart Router">
+                        <select id="wsModelSelect" aria-label="Select Workspace model"></select>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                      </div>
+                      <button class="ws-voice-btn" id="wsVoiceBtn" type="button" title="Voice input" aria-label="Start voice input" aria-pressed="false">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                          <line x1="12" y1="19" x2="12" y2="23"/>
+                          <line x1="8" y1="23" x2="16" y2="23"/>
+                        </svg>
+                      </button>
+                      <button class="ws-send-btn" id="wsSendBtn" type="submit" title="Send message" aria-label="Send message">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- MODELS VIEW -->
-        <section class="view-panel hidden" id="view-models" aria-label="Model registry">
-          <div class="page-scroll">
-            <div class="page-inner">
-              <div class="page-header">
-                <div>
-                  <div class="page-eyebrow">Team Baseline Registry</div>
-                  <h2 class="page-title">Local Models</h2>
-                  <p class="page-desc">Curated quantized models sized safely for a 16 GB RAM, CPU-only laptop. Model connection will be wired in a later step.</p>
-                </div>
-                <button class="btn-secondary" id="modelsOpenSettingsBtn" type="button">Endpoint Settings</button>
+        <!-- 3. MODEL GATEWAY VIEW (Governed Prompt Playground + Live 5-Step Request Trace) -->
+        <section class="view claude-font hidden" id="view-gateway">
+          <div class="gw-playground-grid">
+            <!-- Left: Governed Prompt Playground -->
+            <div class="card gw-playground-card">
+              <div class="card-head" style="margin-bottom:12px;">
+                <h2 class="card-title" style="font-family:var(--font-sans);">Governed Prompt Playground</h2>
               </div>
-              <div class="models-grid" id="modelsGrid"></div>
+
+              <!-- 4 Quick-Test Preset Cards -->
+              <div class="gw-preset-grid" id="gwPresetGrid">
+                <button class="gw-preset-btn" type="button" data-gw-preset="Summarize a customer complaint for account 4421 8890 and email ravi@example.com about a delayed card replacement.">
+                  <span class="gw-preset-tag">Personal</span>
+                  <span class="gw-preset-title">Personal PII Test</span>
+                </button>
+                <button class="gw-preset-btn" type="button" data-gw-preset="Patient diagnosis record shows high blood pressure. Summarize treatment steps carefully.">
+                  <span class="gw-preset-tag danger">Confidential</span>
+                  <span class="gw-preset-title">Confidential Block Test</span>
+                </button>
+                <button class="gw-preset-btn" type="button" data-gw-preset="Write a SQL query for our internal schema to list daily request counts and average latency grouped by model.">
+                  <span class="gw-preset-tag info">Internal</span>
+                  <span class="gw-preset-title">Internal Code Query</span>
+                </button>
+                <button class="gw-preset-btn" type="button" data-gw-preset="Give three concise tips for running open-source language models privately on a laptop.">
+                  <span class="gw-preset-tag sov">Public</span>
+                  <span class="gw-preset-title">Public Prompt</span>
+                </button>
+              </div>
+
+              <!-- Smart Auto-Router | Manual Model + Model Dropdown -->
+              <div class="gw-router-row">
+                <div class="gw-router-switch" id="gwRouterSwitch" role="group" aria-label="Routing mode">
+                  <button class="gw-router-btn active" data-route-mode="auto" type="button">Smart Auto-Router</button>
+                  <button class="gw-router-btn" data-route-mode="manual" type="button">Manual Model</button>
+                </div>
+                <div class="model-picker">
+                  <select id="gatewayModelSelect" aria-label="Select model"></select>
+                </div>
+                <span class="pill sov" id="gatewayActiveSubtitle">Auto</span>
+              </div>
+
+              <!-- Prompt Box -->
+              <form id="gatewayForm" class="gw-prompt-form">
+                <textarea class="gw-prompt-textarea claude-font" id="gatewayInput" rows="3" placeholder="Write a prompt or click a preset above to test policy classification, masking, routing, and SQLite audit logging…"></textarea>
+                <div class="gw-prompt-actions">
+                  <span class="card-sub" style="font-family:var(--font-sans);">Ctrl+Enter or Enter to send · Local Ollama (127.0.0.1)</span>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <button class="btn-ghost btn-sm" id="clearChatBtn" type="button">Clear</button>
+                    <button class="btn-primary" id="gatewaySendBtn" type="submit">Send</button>
+                  </div>
+                </div>
+              </form>
+
+              <!-- Response Panel -->
+              <div class="gw-response-wrap claude-font" id="chatThread"></div>
+
+              <!-- 4-Column Real Metrics Footer -->
+              <div class="gw-metrics-strip">
+                <div class="gw-metric-item">
+                  <span class="gw-metric-label">Total Latency</span>
+                  <span class="gw-metric-val" id="gwMetricLatency">—</span>
+                </div>
+                <div class="gw-metric-item">
+                  <span class="gw-metric-label">Tokens (in/out)</span>
+                  <span class="gw-metric-val" id="gwMetricTokens">—</span>
+                </div>
+                <div class="gw-metric-item">
+                  <span class="gw-metric-label">Routed Model</span>
+                  <span class="gw-metric-val" id="gwMetricModel">—</span>
+                </div>
+                <div class="gw-metric-item">
+                  <span class="gw-metric-label">Local Cost</span>
+                  <span class="gw-metric-val" id="gwMetricCost">₹0.00</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Live 5-Step Request Trace -->
+            <div class="card gw-trace-card">
+              <div class="card-head">
+                <h2 class="card-title" style="font-family:var(--font-sans);">Live 5-Step Request Trace</h2>
+                <span class="pill" id="traceStatusPill">Idle</span>
+              </div>
+              <div id="tracePanelBody" class="gw-trace-steps">
+                <div class="card-sub" style="font-family:var(--font-sans);">Send a prompt to inspect live classification, masking, policy check, routing, and SQLite audit logging.</div>
+              </div>
+              <div class="gw-mini-section" style="margin-top:16px;">
+                <div class="gw-mini-title">Measured Model Activity</div>
+                <div id="criticalServicesBody" class="card-sub" style="font-family:var(--font-sans);">No requests logged yet.</div>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- DOCS VIEW -->
-        <section class="view-panel hidden" id="view-docs" aria-label="Team documentation">
-          <div class="page-scroll">
-            <div class="page-inner">
-              <div class="page-header">
-                <div>
-                  <div class="page-eyebrow">Reference &amp; Collaboration</div>
-                  <h2 class="page-title">Team Setup &amp; API Guide</h2>
-                  <p class="page-desc">Shared reference for the team when wiring local Ollama inference and syncing models conflict-free.</p>
+        <!-- 4. MODELS VIEW (Light theme matching Installed Local Models + Smart Auto-Router Rules) -->
+        <section class="view hidden" id="view-models">
+          <div class="card">
+            <div class="card-head" style="flex-wrap:wrap;gap:10px;">
+              <div>
+                <h2 class="card-title">Installed Local Models</h2>
+                <p class="card-sub">Live from Ollama (<code>/api/tags</code> &amp; <code>/api/ps</code>). One model stays loaded in RAM at a time.</p>
+              </div>
+              <button class="btn-secondary btn-sm" id="modelsRefreshRamBtn" type="button">Refresh RAM Status</button>
+            </div>
+            <div class="models-grid-2col" id="modelsGridBody"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Smart Auto-Router Rules</h2>
+                <p class="card-sub">How Chimera picks the right local model automatically when Auto mode is selected.</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Order</th><th>Prompt Keywords</th><th>Model</th><th>Role</th></tr>
+                </thead>
+                <tbody id="autoRouterTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. DEPENDENCIES VIEW -->
+        <section class="view hidden" id="view-dependencies">
+          <div class="card-head" style="margin-bottom:0;flex-wrap:wrap;">
+            <div class="filter-row" id="depLayerFilters">
+              <button class="filter-pill active" data-layer="All" type="button">All</button>
+              <button class="filter-pill" data-layer="Model" type="button">Model</button>
+              <button class="filter-pill" data-layer="Data" type="button">Data</button>
+              <button class="filter-pill" data-layer="Platform" type="button">Platform</button>
+              <button class="filter-pill" data-layer="Application" type="button">Application</button>
+              <button class="filter-pill" data-layer="Infrastructure" type="button">Infrastructure</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="pill" id="depGitSyncPill">Git: checking…</span>
+            </div>
+          </div>
+
+          <div class="split-grid">
+            <div class="card">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Name</th><th>Layer</th><th>Foreign Reach</th><th>Exit Time</th><th>Exit Plan</th><th>Risk</th></tr>
+                  </thead>
+                  <tbody id="depsTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card" id="depDetailCard">
+              <div class="card-sub">Select a dependency row to inspect details and create an exit plan.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. POLICIES VIEW -->
+        <section class="view hidden" id="view-policies">
+          <div class="card-head" style="margin-bottom:0;">
+            <div class="subtab-bar" id="policySubtabs">
+              <button class="subtab-btn active" data-pol-tab="rules" type="button">Active Rules</button>
+              <button class="subtab-btn" data-pol-tab="audit" type="button">Audit Log</button>
+            </div>
+            <span class="card-sub">Toggle any rule between Enforce &amp; Monitor</span>
+          </div>
+
+          <div class="split-grid" id="policyRulesPanel">
+            <div>
+              <div class="policy-cards-grid" id="policiesTableBody"></div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:16px;">
+              <form class="card" id="addPolicyForm">
+                <div class="card-head"><h2 class="card-title">Add Policy Rule</h2></div>
+                <div class="field">
+                  <label for="policyCondition">When data is</label>
+                  <select id="policyCondition">
+                    <option value="Health records">Health records</option>
+                    <option value="Personal data">Personal data</option>
+                    <option value="Account numbers">Account numbers</option>
+                    <option value="Source code">Source code</option>
+                    <option value="Customer prompts">Customer prompts</option>
+                    <option value="Public content">Public content</option>
+                  </select>
                 </div>
-                <button class="btn-primary" id="docsBackBtn" type="button">Back to Workspace →</button>
+                <div class="field">
+                  <label for="policyAction">Then</label>
+                  <select id="policyAction">
+                    <option value="Keep on premises">Keep on premises</option>
+                    <option value="Mask before sending">Mask before sending</option>
+                    <option value="Never train external models">Never train external models</option>
+                    <option value="Allow external models">Allow external models</option>
+                  </select>
+                </div>
+                <button class="btn-primary" type="submit" style="width:100%;">Add Rule (Starts in Monitor Mode)</button>
+              </form>
+
+              <div class="card">
+                <div class="card-head"><h2 class="card-title">Readiness Summary</h2></div>
+                <div id="complianceChecks"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card hidden" id="policyAuditPanel">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">SQLite Audit Log</h2>
+                <p class="card-sub">Every prompt inspected by Model Gateway is saved locally on disk</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>ID</th><th>Time (UTC)</th><th>Model</th><th>Category</th><th>Decision</th><th>Latency</th><th>Routing</th></tr>
+                </thead>
+                <tbody id="auditTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. CONTINUITY TESTS VIEW -->
+        <section class="view hidden" id="view-continuity">
+          <div class="continuity-grid">
+            <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="card-head" style="margin-bottom:4px;">
+                <h2 class="card-title">Scenarios</h2>
+              </div>
+              <div id="scenarioList" style="display:flex;flex-direction:column;gap:8px;"></div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:16px;">
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h2 class="card-title" id="activeScenarioTitle">Select a Scenario</h2>
+                    <p class="card-sub" id="activeScenarioDesc">Runs on a digital twin against your live Dependencies table.</p>
+                  </div>
+                  <button class="btn-primary" id="runScenarioBtn" type="button">Run Simulation</button>
+                </div>
+
+                <div class="kpi-grid" style="grid-template-columns:repeat(3, minmax(0, 1fr));">
+                  <div class="kpi-card">
+                    <div class="kpi-label">Services Still Running</div>
+                    <div class="kpi-value" id="simRunningPct">—</div>
+                  </div>
+                  <div class="kpi-card">
+                    <div class="kpi-label">Est. Recovery Time</div>
+                    <div class="kpi-value" id="simRecovery">—</div>
+                  </div>
+                  <div class="kpi-card">
+                    <div class="kpi-label">Risk Exposure</div>
+                    <div class="kpi-value" id="simExposure">—</div>
+                  </div>
+                </div>
               </div>
 
-              <div class="docs-grid">
-                <div class="docs-card">
-                  <h3>OpenAI-Compatible Endpoint</h3>
-                  <p>Reserved local settings for when you connect Ollama.</p>
-                  <div class="docs-kv">
-                    <span class="docs-kv-label">Base URL</span>
-                    <span class="docs-kv-value">http://localhost:11434/v1</span>
-                    <button class="msg-action-btn" data-copy="http://localhost:11434/v1" type="button">Copy</button>
-                  </div>
-                  <div class="docs-kv">
-                    <span class="docs-kv-label">Default Model</span>
-                    <span class="docs-kv-value">qwen2.5-coder:3b</span>
-                    <button class="msg-action-btn" data-copy="qwen2.5-coder:3b" type="button">Copy</button>
-                  </div>
-                  <div class="docs-kv">
-                    <span class="docs-kv-label">API Key</span>
-                    <span class="docs-kv-value">ollama</span>
-                    <button class="msg-action-btn" data-copy="ollama" type="button">Copy</button>
-                  </div>
+              <div class="card">
+                <div class="card-head"><h2 class="card-title">Run Log (Detect → Contain → Switch → Restore)</h2></div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>Time</th><th>Step</th><th>Action</th><th>Result</th></tr></thead>
+                    <tbody id="simRunLogBody"></tbody>
+                  </table>
                 </div>
+              </div>
 
-                <div class="docs-card">
-                  <h3>Monitor Live Server Logs</h3>
-                  <p>Watch every incoming API request when the UI is connected.</p>
-                  <div class="docs-kv">
-                    <span class="docs-kv-label">All Logs</span>
-                    <span class="docs-kv-value">journalctl --user -u ollama.service -f</span>
-                    <button class="msg-action-btn" data-copy="journalctl --user -u ollama.service -f" type="button">Copy</button>
-                  </div>
-                  <div class="docs-kv">
-                    <span class="docs-kv-label">HTTP Only</span>
-                    <span class="docs-kv-value">journalctl --user -u ollama.service -f | grep --line-buffered &quot;\[GIN\]&quot;</span>
-                    <button class="msg-action-btn" data-copy='journalctl --user -u ollama.service -f | grep --line-buffered "\[GIN\]"' type="button">Copy</button>
-                  </div>
-                  <div class="docs-kv">
-                    <span class="docs-kv-label">Serve UI</span>
-                    <span class="docs-kv-value">python3 -m http.server 8080 --directory ui</span>
-                    <button class="msg-action-btn" data-copy="python3 -m http.server 8080 --directory ui" type="button">Copy</button>
-                  </div>
-                </div>
+              <div class="card">
+                <div class="card-head"><h2 class="card-title">Gaps to Fix</h2></div>
+                <div id="simGapsList"></div>
+              </div>
 
-                <div class="docs-card full">
-                  <h3>Conflict-Free Team Rules</h3>
-                  <p>Keep every developer machine aligned without merge conflicts or accidental RAM freezes.</p>
-                  <ul class="rule-list">
-                    <li class="rule-item"><span class="rule-dot"></span><span><strong>Hardware baseline:</strong> Only commit models to <code>models.txt</code> that run safely on 16 GB RAM, CPU-only laptops (max <code>7b/8b</code> Q4).</span></li>
-                    <li class="rule-item"><span class="rule-dot"></span><span><strong>Personal overrides:</strong> Keep larger or experimental models in gitignored <code>models.local.txt</code> and personal UI overrides in browser localStorage.</span></li>
-                    <li class="rule-item"><span class="rule-dot"></span><span><strong>Branching:</strong> Always run <code>git pull --rebase origin main</code> first and work on clean feature branches (<code>feature/&lt;task&gt;</code>).</span></li>
-                    <li class="rule-item"><span class="rule-dot"></span><span><strong>Safe localhost:</strong> Run Ollama with <code>OLLAMA_HOST=127.0.0.1:11434</code>, <code>OLLAMA_NUM_PARALLEL=1</code>, and <code>OLLAMA_MAX_LOADED_MODELS=1</code>.</span></li>
-                  </ul>
+              <div class="card">
+                <div class="card-head"><h2 class="card-title">Recent Simulation Runs</h2></div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>Time (UTC)</th><th>Scenario</th><th>Services Running</th><th>Recovery</th><th>Exposure</th></tr></thead>
+                    <tbody id="simHistoryBody"></tbody>
+                  </table>
                 </div>
               </div>
             </div>
@@ -329,88 +539,79 @@
     </div>
   </div>
 
-  <!-- Settings Slide-Over Drawer -->
-  <div class="drawer-overlay hidden" id="settingsOverlay" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
-    <div class="drawer">
-      <div class="drawer-header">
-        <div>
-          <h2 class="drawer-title" id="drawerTitle">Connection Settings</h2>
-          <p class="drawer-subtitle">Saved locally in your browser — never modifies repo files</p>
-        </div>
-        <button class="icon-btn" id="closeSettingsBtn" type="button" aria-label="Close settings">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18"/>
-            <line x1="6" y1="6" x2="18" y2="18"/>
-          </svg>
-        </button>
+  <!-- MODAL: Add Dependency -->
+  <div class="modal-overlay hidden" id="depModal" role="dialog" aria-modal="true">
+    <form class="modal-card" id="depForm">
+      <div class="modal-head"><h3>Add Dependency</h3><button class="icon-btn" data-close-modal="depModal" type="button">×</button></div>
+      <div class="field"><label for="depName">Name</label><input id="depName" required placeholder="e.g., Internal Vector Store" /></div>
+      <div class="field-row">
+        <div class="field"><label for="depLayer">Layer</label><select id="depLayer"><option>Model</option><option>Data</option><option>Platform</option><option>Application</option><option>Infrastructure</option></select></div>
+        <div class="field"><label for="depRisk">Risk</label><select id="depRisk"><option>Low</option><option>Medium</option><option>High</option></select></div>
       </div>
-
-      <div class="drawer-body">
-        <div class="notice-banner">
-          <span><strong>Preview Mode:</strong> Live model calls are paused for now while you finalize the UI. You can pre-configure your Ollama endpoint below for later.</span>
-        </div>
-
-        <div class="field">
-          <label>Workspace Mode</label>
-          <div class="mode-toggle">
-            <button class="mode-option active" data-mode="preview" type="button">
-              <div class="mode-option-title">UI Preview Mode</div>
-              <div class="mode-option-sub">Simulated streaming responses</div>
-            </button>
-            <button class="mode-option" data-mode="live" type="button">
-              <div class="mode-option-title">Live Ollama API</div>
-              <div class="mode-option-sub">Connect when ready</div>
-            </button>
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="settingBaseUrl">OpenAI-Compatible Base URL</label>
-          <input id="settingBaseUrl" type="url" placeholder="http://localhost:11434/v1" />
-          <span class="field-hint">Calls <code>/chat/completions</code> on this endpoint when Live Mode is turned on.</span>
-        </div>
-
-        <div class="field">
-          <label for="settingModel">Model Name</label>
-          <input id="settingModel" type="text" placeholder="qwen2.5-coder:3b" />
-          <div class="chip-row">
-            <button class="preset-chip" data-preset-model="qwen2.5-coder:3b" type="button">qwen2.5-coder:3b</button>
-            <button class="preset-chip" data-preset-model="qwen2.5-coder:7b" type="button">qwen2.5-coder:7b</button>
-            <button class="preset-chip" data-preset-model="mistral:7b" type="button">mistral:7b</button>
-            <button class="preset-chip" data-preset-model="llama3.1:8b" type="button">llama3.1:8b</button>
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="settingApiKey">API Key (Optional)</label>
-          <input id="settingApiKey" type="password" placeholder="ollama" autocomplete="off" />
-          <span class="field-hint">Ollama ignores local API keys; keep <code>ollama</code> if required by clients.</span>
-        </div>
-
-        <div class="field">
-          <label for="settingTemp">
-            <span>Temperature</span>
-            <span class="field-value" id="tempValue">0.4</span>
-          </label>
-          <input id="settingTemp" type="range" min="0" max="1.5" step="0.1" value="0.4" />
-        </div>
-
-        <div class="field">
-          <label for="settingSystem">System Prompt</label>
-          <textarea id="settingSystem" rows="3" placeholder="You are Chimera, a concise, accurate local engineering assistant."></textarea>
-        </div>
+      <div class="field-row">
+        <div class="field"><label for="depReach">Foreign Reach</label><input id="depReach" value="None" placeholder="None / Foreign jurisdiction" /></div>
+        <div class="field"><label for="depExitDays">Exit Time (days)</label><input id="depExitDays" type="number" min="0" value="14" /></div>
       </div>
-
-      <div class="drawer-footer">
-        <button class="btn-secondary" id="resetSettingsBtn" type="button">Reset Defaults</button>
-        <button class="btn-primary" id="saveSettingsBtn" type="button">Save Settings</button>
+      <div class="field-row">
+        <div class="field"><label for="depUsedBy">Used By</label><input id="depUsedBy" value="Internal" /></div>
+        <div class="field"><label for="depReplacement">Fallback Replacement</label><input id="depReplacement" placeholder="Local Ollama 7B" /></div>
       </div>
-    </div>
+      <div class="field"><label for="depOwner">Owner</label><input id="depOwner" value="AI platform" /></div>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close-modal="depModal" type="button">Cancel</button>
+        <button class="btn-primary" type="submit">Save Dependency</button>
+      </div>
+    </form>
   </div>
 
-  <!-- Toast Container -->
+  <!-- MODAL: Register Model -->
+  <div class="modal-overlay hidden" id="modelModal" role="dialog" aria-modal="true">
+    <form class="modal-card" id="modelForm">
+      <div class="modal-head"><h3>Register Model</h3><button class="icon-btn" data-close-modal="modelModal" type="button">×</button></div>
+      <div class="field"><label for="modelNameInput">Model Tag</label><input id="modelNameInput" required placeholder="e.g., llama3.2:3b" /></div>
+      <div class="field"><label for="modelLocationInput">Location</label><input id="modelLocationInput" value="Local host (127.0.0.1)" /></div>
+      <div class="field-row">
+        <div class="field"><label for="modelTypeInput">Weight Type</label><input id="modelTypeInput" value="Open weight · Chat" /></div>
+        <div class="field"><label for="modelSovInput">Sovereign Route?</label><select id="modelSovInput"><option value="true">Yes — Local / Sovereign</option><option value="false">No — External API (policy test)</option></select></div>
+      </div>
+      <div class="field"><label for="modelNotesInput">Notes</label><textarea id="modelNotesInput" rows="2" placeholder="Hardware sizing or role notes"></textarea></div>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close-modal="modelModal" type="button">Cancel</button>
+        <button class="btn-primary" type="submit">Register</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- MODAL: New Continuity Scenario -->
+  <div class="modal-overlay hidden" id="scenarioModal" role="dialog" aria-modal="true">
+    <form class="modal-card" id="scenarioForm">
+      <div class="modal-head"><h3>New Continuity Scenario</h3><button class="icon-btn" data-close-modal="scenarioModal" type="button">×</button></div>
+      <div class="field"><label for="scenarioNameInput">Scenario Name</label><input id="scenarioNameInput" required placeholder="e.g., Primary GPU node failure" /></div>
+      <div class="field"><label for="scenarioDescInput">Description</label><textarea id="scenarioDescInput" rows="2" placeholder="What breaks in this simulation?"></textarea></div>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close-modal="scenarioModal" type="button">Cancel</button>
+        <button class="btn-primary" type="submit">Create Scenario</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- MODAL: Gateway Settings -->
+  <div class="modal-overlay hidden" id="settingsModal" role="dialog" aria-modal="true">
+    <form class="modal-card" id="settingsForm">
+      <div class="modal-head"><h3>Gateway Settings</h3><button class="icon-btn" data-close-modal="settingsModal" type="button">×</button></div>
+      <div class="field"><label for="settingTemp">Temperature</label><input id="settingTemp" type="number" min="0" max="1.5" step="0.1" value="0.4" /></div>
+      <div class="field"><label for="settingSystemPrompt">System Prompt</label><textarea id="settingSystemPrompt" rows="3"></textarea></div>
+      <div class="card-sub">Backend automatically proxies to local Ollama at <code>http://127.0.0.1:11434</code> with <code>OLLAMA_NO_CLOUD=1</code> compatibility.</div>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close-modal="settingsModal" type="button">Cancel</button>
+        <button class="btn-primary" type="submit">Save</button>
+      </div>
+    </form>
+  </div>
+
+  <canvas class="snow-canvas" id="snowCanvas" aria-hidden="true"></canvas>
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="chimera_workspace_controller.js"></script>
+  <script src="chimera_workspace_controller.js?v=10"></script>
 </body>
 </html>
