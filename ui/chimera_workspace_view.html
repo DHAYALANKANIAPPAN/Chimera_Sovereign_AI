@@ -13,7 +13,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chimera Sovereign AI</title>
   <link rel="icon" type="image/svg+xml" href="assets/chimera_brand_mark.svg" />
-  <link rel="stylesheet" href="chimera_workspace_theme.css?v=27" />
+  <link rel="stylesheet" href="chimera_workspace_theme.css?v=29" />
 </head>
 <body>
   <div class="shell">
@@ -83,6 +83,15 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         <span>Gateway Settings</span>
       </button>
+
+      <div class="sidebar-profile-row" id="sidebarProfileRow">
+        <button class="sidebar-profile-btn" id="sidebarProfileBtn" type="button" aria-label="Open profile" title="Profile">
+          <span class="profile-avatar" id="sidebarProfileAvatar" aria-hidden="true">DV</span>
+          <span class="sidebar-profile-meta">
+            <span class="sidebar-profile-name" id="sidebarProfileName">Diviyan</span>
+          </span>
+        </button>
+      </div>
     </aside>
 
     <!-- Main Column -->
@@ -101,6 +110,37 @@
         <div class="topbar-right">
           <input class="search-input" id="globalSearch" type="search" placeholder="Filter tables & models…" aria-label="Filter items" />
           <button class="btn-primary" id="topbarActionBtn" type="button">+ Add Dependency</button>
+          <div class="topbar-profile-wrap" id="topbarProfileWrap">
+            <button class="topbar-profile-btn" id="topbarProfileBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Profile menu" title="Profile">
+              <span class="profile-avatar profile-avatar-sm" id="topbarProfileAvatar" aria-hidden="true">DV</span>
+            </button>
+            <div class="profile-popover hidden" id="profileMenuPopover" role="menu" aria-label="Account menu">
+              <div class="profile-popover-head">
+                <span class="profile-avatar" id="menuProfileAvatar" aria-hidden="true">DV</span>
+                <div class="profile-popover-info">
+                  <div class="profile-popover-name" id="menuProfileName">Diviyan</div>
+                </div>
+              </div>
+              <div class="profile-popover-sep"></div>
+              <button class="profile-menu-item" id="menuEditProfileBtn" role="menuitem" type="button">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                <span>Profile</span>
+              </button>
+              <button class="profile-menu-item" id="menuSettingsBtn" role="menuitem" type="button">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                <span>Gateway Settings</span>
+              </button>
+              <div class="profile-popover-sep"></div>
+              <button class="profile-menu-item is-danger" id="menuLogoutBtn" role="menuitem" type="button">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                <span>Log out</span>
+              </button>
+            </div>
+          </div>
+          <button class="btn-secondary btn-sm topbar-logout-btn" id="topbarLogoutBtn" type="button" title="Log out">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span>Log out</span>
+          </button>
         </div>
       </header>
 
@@ -749,10 +789,20 @@
 
                 <!-- Tab 3: Observability & Waterfall Trace Inspector -->
                 <div class="ab-tab-pane hidden" id="abPaneTraces">
-                  <div class="ab-obs-kpis" id="abObsKpis">
+                  <div class="ab-obs-kpis ab-obs-kpis-4" id="abObsKpis">
                     <div class="ab-obs-kpi"><span class="ab-obs-lbl">Runs</span><strong id="abKpiRuns">0</strong></div>
                     <div class="ab-obs-kpi"><span class="ab-obs-lbl">Avg Time</span><strong id="abKpiLatency">—</strong></div>
-                    <div class="ab-obs-kpi"><span class="ab-obs-lbl">Pass Rate</span><strong id="abKpiPass">—</strong></div>
+                    <div class="ab-obs-kpi"><span class="ab-obs-lbl">Pass</span><strong id="abKpiPass">—</strong></div>
+                    <div class="ab-obs-kpi"><span class="ab-obs-lbl">Spans</span><strong id="abKpiSpans">0</strong></div>
+                  </div>
+                  <div class="ab-trace-controls">
+                    <input class="ab-trace-search" id="abTraceSearch" type="search" placeholder="Search traces…" aria-label="Search traces" />
+                    <div class="ab-trace-filters" id="abTraceFilters">
+                      <button class="ab-tf-btn active" data-tf="ALL" type="button">All</button>
+                      <button class="ab-tf-btn" data-tf="PASS" type="button">Pass</button>
+                      <button class="ab-tf-btn" data-tf="ESCALATE" type="button">Escalate</button>
+                      <button class="ab-tf-btn" data-tf="HARD_BLOCK" type="button">Block</button>
+                    </div>
                   </div>
                   <div class="ab-traces-list" id="abTracesList"></div>
                   <div class="ab-trace-waterfall hidden" id="abTraceWaterfall"></div>
@@ -867,8 +917,37 @@
       </div>
     </div>
   </div>
+  <!-- MODAL: Profile Settings (stored locally in browser) -->
+  <div class="modal-overlay hidden" id="profileModal" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
+    <form class="modal-card modal-card-sm" id="profileForm">
+      <div class="modal-head">
+        <h3 id="profileModalTitle">Profile</h3>
+        <button class="icon-btn" data-close-modal="profileModal" type="button" aria-label="Close">×</button>
+      </div>
+      <div class="field">
+        <label for="profileDisplayNameInput">Display Name</label>
+        <input id="profileDisplayNameInput" type="text" maxlength="40" required placeholder="Diviyan" />
+      </div>
+      <p class="card-sub" style="margin:0 0 14px;">Stored locally in this browser. No cloud account or password is sent.</p>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close-modal="profileModal" type="button">Cancel</button>
+        <button class="btn-primary" type="submit">Save</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- OVERLAY: Local Signed-Out Screen -->
+  <div class="logout-overlay hidden" id="logoutOverlay" role="dialog" aria-modal="true" aria-labelledby="logoutOverlayTitle">
+    <div class="logout-card">
+      <img src="assets/chimera_brand_mark.svg" alt="Chimera logo" class="logout-logo" />
+      <h2 id="logoutOverlayTitle">Signed out</h2>
+      <p class="card-sub">Your local session on <code>127.0.0.1:8080</code> is locked. No data left this machine.</p>
+      <button class="btn-primary" id="signBackInBtn" type="button" style="width:100%;">Sign back in</button>
+    </div>
+  </div>
+
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="chimera_workspace_controller.js?v=27"></script>
+  <script src="chimera_workspace_controller.js?v=29"></script>
 </body>
 </html>

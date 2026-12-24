@@ -4674,38 +4674,68 @@
     }
 
     _renderObservability(focusId = null) {
-      const total = this.traces.length;
+      if (!this._traceFilterBound) {
+        this._traceFilterBound = true;
+        this._traceFilter = 'ALL';
+        this._traceQuery = '';
+        const searchEl = document.getElementById('abTraceSearch');
+        searchEl?.addEventListener('input', (e) => {
+          this._traceQuery = e.target.value.trim().toLowerCase();
+          this._renderObservability(this.selectedTraceId);
+        });
+        document.getElementById('abTraceFilters')?.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-tf]');
+          if (!btn) return;
+          this._traceFilter = btn.dataset.tf;
+          document.querySelectorAll('#abTraceFilters .ab-tf-btn').forEach((b) => b.classList.toggle('active', b === btn));
+          this._renderObservability(this.selectedTraceId);
+        });
+      }
+
+      const all = this.traces || [];
+      const total = all.length;
+      const totalSpans = all.reduce((acc, t) => acc + (t.spans || []).length, 0);
       if (this.el.kpiRuns) this.el.kpiRuns.textContent = String(total);
+      const kpiSpansEl = document.getElementById('abKpiSpans');
+      if (kpiSpansEl) kpiSpansEl.textContent = String(totalSpans);
       if (this.el.kpiLatency) {
         if (total) {
-          const avg = this.traces.reduce((s, t) => s + (t.total_latency_ms || 0), 0) / total;
+          const avg = all.reduce((s, t) => s + (t.total_latency_ms || 0), 0) / total;
           this.el.kpiLatency.textContent = `${(avg / 1000).toFixed(1)}s`;
         } else this.el.kpiLatency.textContent = '—';
       }
       if (this.el.kpiPass) {
         if (total) {
-          const passed = this.traces.filter((t) => t.break_stop_status === 'PASS').length;
+          const passed = all.filter((t) => t.break_stop_status === 'PASS').length;
           this.el.kpiPass.textContent = `${Math.round((passed / total) * 100)}%`;
         } else this.el.kpiPass.textContent = '—';
       }
 
+      const q = this._traceQuery || '';
+      const f = this._traceFilter || 'ALL';
+      const filtered = all.filter((t) => {
+        if (f !== 'ALL' && t.break_stop_status !== f) return false;
+        if (!q) return true;
+        return `${t.use_case_label || ''} ${t.trace_id || ''} ${t.models_chain || ''} ${t.input_preview || ''}`.toLowerCase().includes(q);
+      });
+
       if (!this.el.tracesList) return;
       this.el.tracesList.replaceChildren();
-      if (!total) {
+      if (!filtered.length) {
         const d = document.createElement('div');
         d.className = 'ab-play-empty-sub';
         d.style.padding = '16px';
         d.style.textAlign = 'center';
-        d.textContent = 'No traces yet. Run a flow to inspect parallel span timings.';
+        d.textContent = total ? 'No matching traces.' : 'No traces yet. Run a flow to inspect span timings.';
         this.el.tracesList.appendChild(d);
         this.el.traceWaterfall?.classList.add('hidden');
         return;
       }
 
-      const activeTrace = (focusId && this.traces.find((t) => t.trace_id === focusId)) || this.traces[0];
+      const activeTrace = (focusId && filtered.find((t) => t.trace_id === focusId)) || filtered[0];
       this.selectedTraceId = activeTrace.trace_id;
 
-      for (const tr of this.traces) {
+      for (const tr of filtered) {
         const item = document.createElement('div');
         item.className = `ab-trace-item${tr.trace_id === this.selectedTraceId ? ' active' : ''}`;
         const top = document.createElement('div');
@@ -4716,10 +4746,18 @@
         badge.className = tr.break_stop_status === 'HARD_BLOCK' ? 'badge bad' : tr.break_stop_status === 'ESCALATE' ? 'badge warn' : 'badge ok';
         badge.textContent = tr.break_stop_status.replace('_', ' ');
         top.append(nm, badge);
+
+        const metaRow = document.createElement('div');
+        metaRow.className = 'ab-trace-meta-row';
+        const timeStr = (tr.created_at || '').slice(11, 19);
+        const spanCount = (tr.spans || []).length;
+        metaRow.textContent = `${((tr.total_latency_ms || 0) / 1000).toFixed(1)}s · ${spanCount} spans${timeStr ? ` · ${timeStr}` : ''}`;
+
         const sub = document.createElement('div');
         sub.className = 'ab-trace-item-sub';
-        sub.textContent = `${((tr.total_latency_ms || 0) / 1000).toFixed(1)}s · ${tr.input_preview || ''}`;
-        item.append(top, sub);
+        sub.textContent = tr.input_preview || tr.models_chain || '';
+
+        item.append(top, metaRow, sub);
         item.addEventListener('click', () => {
           this.selectedTraceId = tr.trace_id;
           this._renderWaterfall(tr);
@@ -4738,43 +4776,227 @@
       wf.replaceChildren();
       const spans = trace.spans || [];
       const totalMs = Math.max(100, trace.total_latency_ms || 100);
+      const maxWave = spans.reduce((m, s) => Math.max(m, s.wave ?? 0), 0) + 1;
 
+      // Header summary with Copy JSON button
+      const hdr = document.createElement('div');
+      hdr.className = 'ab-wf-header';
+      const title = document.createElement('span');
+      title.className = 'ab-wf-title';
+      title.textContent = `${trace.trace_id} · ${maxWave} wave(s) · ${(totalMs / 1000).toFixed(1)}s`;
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'code-copy-btn';
+      copyBtn.textContent = 'Copy';
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(JSON.stringify(trace, null, 2));
+          copyBtn.textContent = 'Copied';
+          setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1200);
+        } catch {
+          // Ignore clipboard errors in restricted contexts.
+        }
+      });
+      hdr.append(title, copyBtn);
+      wf.appendChild(hdr);
+
+      // Referenced clinical trial citations
+      if (trace.citations && trace.citations.length) {
+        const cites = document.createElement('div');
+        cites.className = 'ab-wf-cites';
+        trace.citations.slice(0, 4).forEach((c) => {
+          const pill = document.createElement('span');
+          pill.className = 'ab-wf-cite-pill';
+          pill.textContent = `${c.nct_id || 'N/A'}${c.score != null ? ` (${c.score})` : ''}`;
+          cites.appendChild(pill);
+        });
+        wf.appendChild(cites);
+      }
+
+      // Time ruler
+      const ruler = document.createElement('div');
+      ruler.className = 'ab-wf-ruler';
+      ['0s', `${(totalMs / 2000).toFixed(1)}s`, `${(totalMs / 1000).toFixed(1)}s`].forEach((lbl) => {
+        const s = document.createElement('span');
+        s.textContent = lbl;
+        ruler.appendChild(s);
+      });
+      wf.appendChild(ruler);
+
+      // Span cards with wave badge, input summary, timeline bar, and expandable JSON
       for (const sp of spans) {
-        const row = document.createElement('div');
-        row.className = 'ab-wf-row';
+        const card = document.createElement('div');
+        card.className = 'ab-wf-card';
+
         const head = document.createElement('div');
         head.className = 'ab-wf-head';
         const l = document.createElement('span');
-        l.textContent = `${sp.label} (w${(sp.wave ?? 0) + 1} · ${sp.model})`;
-        const r = document.createElement('span');
+        const wavePill = document.createElement('span');
+        wavePill.className = 'ab-wf-wave';
+        wavePill.textContent = `W${(sp.wave ?? 0) + 1}`;
+        l.append(wavePill, document.createTextNode(`${sp.label} · ${sp.model}`));
+        const r = document.createElement('strong');
         r.textContent = `${((sp.latency_ms || 0) / 1000).toFixed(1)}s`;
         head.append(l, r);
 
         const track = document.createElement('div');
         track.className = 'ab-wf-track';
         const bar = document.createElement('div');
-        const leftPct = Math.min(95, Math.max(0, ((sp.start_offset_ms || 0) / totalMs) * 100));
-        const widthPct = Math.max(4, Math.min(100 - leftPct, ((sp.latency_ms || 0) / totalMs) * 100));
+        const leftPct = Math.min(94, Math.max(0, ((sp.start_offset_ms || 0) / totalMs) * 100));
+        const widthPct = Math.max(5, Math.min(100 - leftPct, ((sp.latency_ms || 0) / totalMs) * 100));
         bar.className = `ab-wf-bar${sp.status === 'bad' ? ' is-bad' : sp.status === 'warn' ? ' is-warn' : ''}`;
         bar.style.left = `${leftPct}%`;
         bar.style.width = `${widthPct}%`;
         track.appendChild(bar);
+
+        const inp = document.createElement('div');
+        inp.className = 'ab-wf-input';
+        inp.textContent = sp.input_summary || '';
 
         const det = document.createElement('details');
         const sum = document.createElement('summary');
         sum.style.fontSize = '10.5px';
         sum.style.color = '#6b7280';
         sum.style.cursor = 'pointer';
-        sum.textContent = 'Inspect output';
+        sum.textContent = 'View output JSON';
         const pre = document.createElement('pre');
         pre.className = 'ab-wf-json';
         pre.textContent = JSON.stringify(sp.output, null, 2);
         det.append(sum, pre);
 
-        row.append(head, track, det);
-        wf.appendChild(row);
+        card.append(head, track, inp, det);
+        wf.appendChild(card);
       }
       wf.classList.remove('hidden');
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     ChimeraProfileMenuController
+     Manages left-bottom & top-right profile icons, local profile editing
+     (stored in localStorage), dropdown popover, and working local logout.
+     ------------------------------------------------------------------------ */
+  class ChimeraProfileMenuController {
+    constructor(workspaceApp) {
+      this.workspaceApp = workspaceApp;
+      this.storageKey = 'chimera_local_profile_v2';
+      this.logoutKey = 'chimera_local_logged_out_v1';
+      this.el = {
+        sidebarBtn: document.getElementById('sidebarProfileBtn'),
+        sidebarAvatar: document.getElementById('sidebarProfileAvatar'),
+        sidebarName: document.getElementById('sidebarProfileName'),
+        topbarWrap: document.getElementById('topbarProfileWrap'),
+        topbarBtn: document.getElementById('topbarProfileBtn'),
+        topbarAvatar: document.getElementById('topbarProfileAvatar'),
+        topbarLogoutBtn: document.getElementById('topbarLogoutBtn'),
+        popover: document.getElementById('profileMenuPopover'),
+        menuAvatar: document.getElementById('menuProfileAvatar'),
+        menuName: document.getElementById('menuProfileName'),
+        menuEditBtn: document.getElementById('menuEditProfileBtn'),
+        menuSettingsBtn: document.getElementById('menuSettingsBtn'),
+        menuLogoutBtn: document.getElementById('menuLogoutBtn'),
+        profileForm: document.getElementById('profileForm'),
+        nameInput: document.getElementById('profileDisplayNameInput'),
+        logoutOverlay: document.getElementById('logoutOverlay'),
+        signBackInBtn: document.getElementById('signBackInBtn'),
+      };
+    }
+
+    _readProfile() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(this.storageKey) || '{}');
+        const name = String(raw.name || '').trim();
+        if (!name || name === 'Local Operator') return { name: 'Diviyan' };
+        return { name };
+      } catch {
+        return { name: 'Diviyan' };
+      }
+    }
+
+    _initials(name) {
+      const clean = String(name || 'Diviyan').trim();
+      if (clean.toLowerCase() === 'diviyan') return 'DV';
+      const parts = clean.split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+      return clean.slice(0, 2).toUpperCase();
+    }
+
+    _applyProfile() {
+      const prof = this._readProfile();
+      const initials = this._initials(prof.name);
+      [this.el.sidebarAvatar, this.el.topbarAvatar, this.el.menuAvatar].forEach((el) => {
+        if (el) el.textContent = initials;
+      });
+      if (this.el.sidebarName) this.el.sidebarName.textContent = prof.name;
+      if (this.el.menuName) this.el.menuName.textContent = prof.name;
+    }
+
+    _closePopover() {
+      this.el.popover?.classList.add('hidden');
+      this.el.topbarBtn?.setAttribute('aria-expanded', 'false');
+    }
+
+    _openProfileModal() {
+      this._closePopover();
+      const prof = this._readProfile();
+      if (this.el.nameInput) this.el.nameInput.value = prof.name;
+      this.workspaceApp.view.openModal('profileModal');
+    }
+
+    _logout() {
+      this._closePopover();
+      localStorage.setItem(this.logoutKey, '1');
+      this.el.logoutOverlay?.classList.remove('hidden');
+    }
+
+    _signIn() {
+      localStorage.removeItem(this.logoutKey);
+      this.el.logoutOverlay?.classList.add('hidden');
+      this.workspaceApp.view.toast('Signed in');
+    }
+
+    start() {
+      if (!this.el.topbarBtn && !this.el.sidebarBtn) return;
+      this._applyProfile();
+      if (localStorage.getItem(this.logoutKey) === '1') {
+        this.el.logoutOverlay?.classList.remove('hidden');
+      }
+
+      this.el.topbarBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const willOpen = this.el.popover?.classList.contains('hidden');
+        this.el.popover?.classList.toggle('hidden', !willOpen);
+        this.el.topbarBtn?.setAttribute('aria-expanded', String(Boolean(willOpen)));
+      });
+
+      this.el.sidebarBtn?.addEventListener('click', () => this._openProfileModal());
+      this.el.menuEditBtn?.addEventListener('click', () => this._openProfileModal());
+      this.el.menuSettingsBtn?.addEventListener('click', () => {
+        this._closePopover();
+        this.workspaceApp.view.openModal('settingsModal');
+      });
+      this.el.topbarLogoutBtn?.addEventListener('click', () => this._logout());
+      this.el.menuLogoutBtn?.addEventListener('click', () => this._logout());
+      this.el.signBackInBtn?.addEventListener('click', () => this._signIn());
+
+      this.el.profileForm?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = (this.el.nameInput?.value || '').trim() || 'Diviyan';
+        localStorage.setItem(this.storageKey, JSON.stringify({ name }));
+        this._applyProfile();
+        this.workspaceApp.view.closeModal('profileModal');
+        this.workspaceApp.view.toast('Profile updated');
+      });
+
+      document.addEventListener('click', (e) => {
+        if (this.el.topbarWrap && !this.el.topbarWrap.contains(e.target)) {
+          this._closePopover();
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') this._closePopover();
+      });
     }
   }
 
@@ -4782,4 +5004,5 @@
   app.start();
   const pharmaGraphController = new ChimeraPharmaGraphController();
   pharmaGraphController.start();
+  new ChimeraProfileMenuController(app).start();
 })();
