@@ -84,14 +84,14 @@
   ]);
 
   const VIEW_META = Object.freeze({
-    dashboard: { title: 'Dashboard', sub: 'Real host telemetry, Ollama inventory, and SQLite audit state', cta: '+ Add Dependency' },
-    workspace: { title: 'AI Workspace', sub: 'Governed local inference and multi-agent execution', cta: '+ Register Model' },
-    gateway: { title: 'Model Gateway', sub: 'Local Ollama Playground with live 5-step policy trace', cta: '+ Register Model' },
-    pharma: { title: 'Pharma Graph', sub: 'Drag-and-drop parallel agent builder with live trace observability', cta: 'Refresh Status' },
-    models: { title: 'Models', sub: 'Live Ollama inventory, models.txt status, and measured SQLite latency', cta: '+ Register Model' },
-    dependencies: { title: 'Dependencies', sub: 'Stack inventory, external reach, and verified exit plans', cta: '+ Add Dependency' },
-    policies: { title: 'Policies', sub: 'Active data rules enforced live in Model Gateway & audit log', cta: 'Export Audit CSV' },
-    continuity: { title: 'Continuity Tests', sub: 'Digital-twin disruption simulations against live dependencies', cta: '+ New Scenario' },
+    dashboard: { title: 'Dashboard', sub: '', cta: '+ Add Dependency' },
+    workspace: { title: 'AI Workspace', sub: '', cta: '+ Register Model' },
+    gateway: { title: 'Model Gateway', sub: '', cta: '+ Register Model' },
+    pharma: { title: 'Pharma Graph', sub: '', cta: 'Refresh Status' },
+    models: { title: 'Models', sub: '', cta: '+ Register Model' },
+    dependencies: { title: 'Dependencies', sub: '', cta: '+ Add Dependency' },
+    policies: { title: 'Policies', sub: '', cta: 'Export Audit CSV' },
+    continuity: { title: 'Continuity Tests', sub: '', cta: '+ New Scenario' },
   });
 
   /* ------------------------------------------------------------------------
@@ -802,7 +802,8 @@
         }
       });
       this.el.topbarTitle.textContent = meta.title;
-      this.el.topbarSub.textContent = meta.sub;
+      this.el.topbarSub.textContent = '';
+      this.el.topbarSub.classList.add('hidden');
       this.el.topbarActionBtn.textContent = meta.cta;
       const placeholders = {
         models: 'Filter models…',
@@ -2522,7 +2523,7 @@
       this.lastGwHash = '';
       this.wsAbort = null;
       this.gwAbort = null;
-      this.chainMode = localStorage.getItem('chimera_ws_chain_mode_v1') === '1';
+      this.chainMode = false;
       this.pendingDeleteChatId = null;
       this.pendingRenameChatId = null;
       this.slashCommands = [

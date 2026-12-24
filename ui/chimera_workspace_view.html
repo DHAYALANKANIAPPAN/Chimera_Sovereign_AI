@@ -13,7 +13,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chimera Sovereign AI</title>
   <link rel="icon" type="image/svg+xml" href="assets/chimera_brand_mark.svg" />
-  <link rel="stylesheet" href="chimera_workspace_theme.css?v=24" />
+  <link rel="stylesheet" href="chimera_workspace_theme.css?v=25" />
 </head>
 <body>
   <div class="shell">
@@ -94,7 +94,7 @@
           </button>
           <div>
             <h1 class="page-title" id="topbarTitle">Dashboard</h1>
-            <div class="page-sub" id="topbarSub">Real host telemetry, Ollama inventory, and SQLite audit state</div>
+            <div class="page-sub hidden" id="topbarSub"></div>
           </div>
         </div>
 
@@ -244,7 +244,7 @@
                     class="ws-textarea claude-font"
                     id="wsInput"
                     rows="2"
-                    placeholder="How can I help you today? (Type / for commands)"
+                    placeholder="How can I help you today?"
                     aria-label="Message AI Workspace"
                   ></textarea>
 
@@ -253,10 +253,6 @@
                       <input id="wsFileInput" type="file" multiple accept=".txt,.md,.markdown,.csv,.tsv,.json,.py,.go,.sql,.html,.htm,.css,.svg,.js,.mjs,.ts,.tsx,.jsx,.yaml,.yml,.toml,.ini,.sh,.xml,.log" class="hidden" aria-hidden="true" />
                       <button class="ws-attach-btn" id="wsAttachBtn" type="button" title="Attach local text or code file" aria-label="Attach file">
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                      </button>
-                      <button class="ws-chain-toggle-btn" id="wsChainToggleBtn" type="button" aria-pressed="false" title="Run questions through the sequential LangGraph model chain configured in Pharma Graph">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><line x1="7.3" y1="11" x2="16.7" y2="7"/><line x1="7.3" y1="13" x2="16.7" y2="17"/></svg>
-                        <span>Chain Mode</span>
                       </button>
                     </div>
 
@@ -870,6 +866,6 @@
   </div>
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="chimera_workspace_controller.js?v=24"></script>
+  <script src="chimera_workspace_controller.js?v=25"></script>
 </body>
 </html>
