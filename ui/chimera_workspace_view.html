@@ -13,7 +13,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chimera Sovereign AI</title>
   <link rel="icon" type="image/svg+xml" href="assets/chimera_brand_mark.svg" />
-  <link rel="stylesheet" href="chimera_workspace_theme.css?v=16" />
+  <link rel="stylesheet" href="chimera_workspace_theme.css?v=18" />
 </head>
 <body>
   <div class="shell">
@@ -228,7 +228,6 @@
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                 <input class="ws-history-search" id="wsHistorySearch" type="search" placeholder="Search chats…" aria-label="Search recent chats" />
               </div>
-              <div class="ws-history-label">Recent Chats</div>
               <div class="ws-history-list" id="wsHistoryList">
                 <span class="ws-history-pill" id="wsHistoryPill" aria-hidden="true"></span>
               </div>
@@ -244,6 +243,11 @@
               <div class="ws-thread" id="wsChatThread"></div>
 
               <div class="ws-composer-anchor">
+                <!-- Slash commands popover menu (/) -->
+                <div class="ws-slash-menu" id="wsSlashMenu" role="listbox" aria-label="Slash commands">
+                  <span class="ws-slash-pill" id="wsSlashPill" aria-hidden="true"></span>
+                </div>
+
                 <form class="ws-composer-card" id="wsComposerForm">
                   <!-- Soft realistic white snow drift perched on top of composer when Snow is ON -->
                   <svg class="composer-snow-cap" viewBox="0 0 600 18" preserveAspectRatio="none" aria-hidden="true">
@@ -256,16 +260,25 @@
                     class="ws-textarea claude-font"
                     id="wsInput"
                     rows="2"
-                    placeholder="How can I help you today?"
+                    placeholder="How can I help you today? (Type / for commands)"
                     aria-label="Message AI Workspace"
                   ></textarea>
 
                   <div class="ws-composer-toolbar">
                     <div class="ws-tool-group ws-tool-group-left">
-                      <input id="wsFileInput" type="file" multiple class="hidden" aria-hidden="true" />
-                      <button class="ws-attach-btn" id="wsAttachBtn" type="button" title="Insert text or code file" aria-label="Insert file">
+                      <input id="wsFileInput" type="file" multiple accept=".txt,.md,.markdown,.csv,.tsv,.json,.py,.go,.sql,.html,.htm,.css,.svg,.js,.mjs,.ts,.tsx,.jsx,.yaml,.yml,.toml,.ini,.sh,.xml,.log" class="hidden" aria-hidden="true" />
+                      <button class="ws-attach-btn" id="wsAttachBtn" type="button" title="Attach local text or code file" aria-label="Attach file">
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                       </button>
+                      <div class="ws-pharma-drop" id="wsPharmaDrop">
+                        <button class="ws-pharma-btn" id="wsPharmaBtn" type="button" aria-haspopup="listbox" aria-expanded="false" title="Pharma Presets">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 20.5 10 21a2 2 0 0 1-2.8 0l-4.2-4.2a2 2 0 0 1 0-2.8l10-10a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8l-.5.5"/><path d="M8.5 8.5 15.5 15.5"/></svg>
+                          <span>Pharma Presets</span>
+                        </button>
+                        <div class="ws-pharma-menu" id="wsPharmaMenu" role="listbox" aria-label="Pharma Preset Questions">
+                          <span class="ws-pharma-pill" id="wsPharmaPill" aria-hidden="true"></span>
+                        </div>
+                      </div>
                     </div>
 
                     <div class="ws-tool-group ws-tool-group-right">
@@ -298,6 +311,35 @@
                 </form>
               </div>
             </div>
+
+            <!-- Side-by-side Canvas Split Panel (Gemini / ChatGPT Canvas) -->
+            <aside class="ws-canvas-panel" id="wsCanvasPanel" aria-label="Code Canvas">
+              <div class="ws-canvas-head">
+                <div class="ws-canvas-title-wrap">
+                  <span class="ws-canvas-lang" id="wsCanvasLang">code</span>
+                  <span class="ws-canvas-filename" id="wsCanvasFilename">snippet.txt</span>
+                </div>
+                <div class="ws-canvas-controls">
+                  <div class="ws-canvas-mode-switch hidden" id="wsCanvasModeSwitch" role="tablist" aria-label="Canvas view mode">
+                    <span class="ws-canvas-mode-pill" id="wsCanvasModePill" aria-hidden="true"></span>
+                    <button class="ws-canvas-mode-btn active" data-canvas-mode="code" role="tab" aria-selected="true" type="button">Code</button>
+                    <button class="ws-canvas-mode-btn" data-canvas-mode="preview" role="tab" aria-selected="false" type="button">Preview</button>
+                  </div>
+                  <button class="code-copy-btn" id="wsCanvasCopyBtn" type="button" title="Copy code">Copy</button>
+                  <button class="code-copy-btn" id="wsCanvasDownloadBtn" type="button" title="Download file">Download</button>
+                  <button class="icon-btn ws-canvas-close" id="wsCanvasCloseBtn" type="button" aria-label="Close Canvas" title="Close Canvas">×</button>
+                </div>
+              </div>
+              <div class="ws-canvas-body">
+                <textarea class="ws-canvas-editor" id="wsCanvasEditor" spellcheck="false" aria-label="Canvas code editor"></textarea>
+                <iframe class="ws-canvas-preview hidden" id="wsCanvasPreview" sandbox="allow-scripts" title="Live HTML/SVG preview"></iframe>
+              </div>
+              <div class="ws-canvas-foot">
+                <button class="ws-canvas-chip" data-canvas-action="comments" type="button">Add comments</button>
+                <button class="ws-canvas-chip" data-canvas-action="bugs" type="button">Fix bugs</button>
+                <button class="ws-canvas-chip" data-canvas-action="explain" type="button">Explain code</button>
+              </div>
+            </aside>
           </div>
         </section>
 
@@ -686,6 +728,24 @@
     </form>
   </div>
 
+  <!-- MODAL: Rename Chat -->
+  <div class="modal-overlay hidden" id="renameChatModal" role="dialog" aria-modal="true" aria-labelledby="renameChatTitle">
+    <form class="modal-card modal-card-sm" id="renameChatForm">
+      <div class="modal-head">
+        <h3 id="renameChatTitle">Rename chat</h3>
+        <button class="icon-btn" data-close-modal="renameChatModal" type="button" aria-label="Close">×</button>
+      </div>
+      <div class="field">
+        <label for="renameChatInput">Title</label>
+        <input id="renameChatInput" type="text" maxlength="80" required placeholder="Enter a chat title" />
+      </div>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close-modal="renameChatModal" type="button">Cancel</button>
+        <button class="btn-primary" type="submit">Save</button>
+      </div>
+    </form>
+  </div>
+
   <!-- MODAL: Confirm Delete Chat -->
   <div class="modal-overlay hidden" id="deleteChatModal" role="dialog" aria-modal="true" aria-labelledby="deleteChatTitle">
     <div class="modal-card modal-card-sm">
@@ -704,6 +764,6 @@
   <canvas class="snow-canvas" id="snowCanvas" aria-hidden="true"></canvas>
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="chimera_workspace_controller.js?v=16"></script>
+  <script src="chimera_workspace_controller.js?v=18"></script>
 </body>
 </html>

@@ -32,6 +32,58 @@
     systemPrompt: 'You are a concise, helpful Sovereign AI assistant. Answer clearly in a few sentences unless asked for detail.',
   });
 
+  const PHARMA_PRESETS = Object.freeze([
+    {
+      id: 'attrition',
+      title: 'Phase Attrition & Risk',
+      tag: 'Phase I–IV completion vs. termination',
+      model: 'auto',
+      prompt: 'Analyze Phase I–IV clinical trial completion versus termination rates using the local pharma_records schema (NCT, Sponsor, Title, Start Year, Phase, Enrollment, Status, Condition). Identify key attrition risk inflection points, statistical caveats (e.g., survivorship and censoring bias), and executive actions.',
+    },
+    {
+      id: 'sponsors',
+      title: 'Top 10 Sponsors',
+      tag: 'Enrollment & phase-mix benchmark',
+      model: 'auto',
+      prompt: 'Design a Top 10 sponsor benchmarking framework for clinical_trials.csv comparing total enrollment, median trial size, Phase I–IV portfolio mix, completion rate, and active pipeline concentration. Include clear KPI formulas and red flags to investigate.',
+    },
+    {
+      id: 'rolling_sql',
+      title: 'Rolling 3-Yr SQL',
+      tag: 'SQL completion rate query · qwen3.5:4b',
+      model: 'qwen3.5:4b',
+      prompt: 'Write a clean SQLite-compatible SQL query against table pharma_records(nct_id, sponsor, title, start_year, start_month, phase, enrollment, status, condition) to compute the rolling 3-year trial completion rate and termination rate grouped by phase and start_year, handling zero denominators safely.',
+    },
+    {
+      id: 'ml_predictor',
+      title: 'Trial Outcome ML',
+      tag: 'pandas + scikit-learn · qwen3.5:4b',
+      model: 'qwen3.5:4b',
+      prompt: 'Write a complete Python script using pandas and scikit-learn that loads clinical_trials.csv (NCT, Sponsor, Title, Summary, Start Year, Start Month, Phase, Enrollment, Status, Condition), prevents target leakage, encodes features cleanly in a Pipeline, trains a baseline LogisticRegression + HistGradientBoostingClassifier to predict Completed vs Terminated trials, and reports ROC-AUC, PR-AUC, and top feature drivers.',
+    },
+    {
+      id: 'data_audit',
+      title: 'CSV Data Audit',
+      tag: 'Python quality script · qwen3.5:4b',
+      model: 'qwen3.5:4b',
+      prompt: 'Write a standalone Python data-quality audit script for data/pharma/clinical_trials.csv that checks missingness per column, duplicate NCT IDs, inconsistent Phase/Status labels, negative or extreme Enrollment outliers, invalid Start Year/Month ranges, and prints an actionable summary report.',
+    },
+    {
+      id: 'terminated_rca',
+      title: 'Terminated Root-Cause',
+      tag: 'High-enrollment failure analysis',
+      model: 'deepseek-r1:1.5b',
+      prompt: 'Provide a structured root-cause analysis playbook for high-enrollment terminated clinical trials (enrollment >= 500, status = Terminated). Categorize drivers across efficacy futility, safety/AE signals, recruitment/site failure, protocol complexity, and regulatory holds, with concrete early-warning indicators.',
+    },
+    {
+      id: 'phase23_brief',
+      title: 'Phase II→III Readiness',
+      tag: 'Regulatory & PV readiness brief',
+      model: 'auto',
+      prompt: 'Draft a concise Phase II-to-III regulatory and pharmacovigilance readiness brief covering dose-selection rationale, safety database sufficiency, aggregate AE/DSUR monitoring plan, statistical power & endpoint alignment, and key FDA/EMA End-of-Phase-2 meeting risks.',
+    },
+  ]);
+
   const VIEW_META = Object.freeze({
     dashboard: { title: 'Dashboard', sub: 'Real host telemetry, Ollama inventory, and SQLite audit state', cta: '+ Add Dependency' },
     workspace: { title: 'AI Workspace', sub: 'Calm local chat with file insert, inline model switcher, and voice input', cta: '+ Register Model' },
@@ -151,13 +203,26 @@
           head.className = 'code-head';
           const langSpan = document.createElement('span');
           langSpan.textContent = lang;
+          const actionsWrap = document.createElement('div');
+          actionsWrap.className = 'code-head-actions';
+
+          const canvasBtn = document.createElement('button');
+          canvasBtn.className = 'code-canvas-btn';
+          canvasBtn.dataset.openCanvas = '1';
+          canvasBtn.dataset.canvasLang = lang;
+          canvasBtn.type = 'button';
+          canvasBtn.title = 'Open in Canvas';
+          canvasBtn.textContent = 'Open in Canvas';
+
           const copyBtn = document.createElement('button');
           copyBtn.className = 'code-copy-btn';
           copyBtn.dataset.copyCode = '1';
           copyBtn.type = 'button';
           copyBtn.title = 'Copy code';
           copyBtn.textContent = 'Copy';
-          head.append(langSpan, copyBtn);
+
+          actionsWrap.append(canvasBtn, copyBtn);
+          head.append(langSpan, actionsWrap);
 
           const pre = document.createElement('pre');
           const codeEl = document.createElement('code');
@@ -243,7 +308,7 @@
       this.maxBytes = maxBytes;
       this.maxFiles = maxFiles;
       this.items = [];
-      this._textExt = /\.(txt|md|markdown|json|csv|tsv|log|py|js|mjs|ts|tsx|jsx|html|css|xml|yaml|yml|toml|ini|sh|sql|env|conf|cfg)$/i;
+      this._textExt = /\.(txt|md|markdown|json|csv|tsv|log|py|go|js|mjs|ts|tsx|jsx|html|htm|css|svg|xml|yaml|yml|toml|ini|sh|sql|env|conf|cfg)$/i;
     }
 
     async addFiles(fileList) {
@@ -500,15 +565,42 @@
     upsert(sessionId, messages, mode) {
       const cleanMsgs = messages.filter((m) => !m.pending);
       if (!cleanMsgs.length) return sessionId;
+      const existing = sessionId ? this.get(sessionId) : null;
       const firstUser = cleanMsgs.find((m) => m.role === 'user');
       const rawTitle = (firstUser?.display || firstUser?.content || 'New conversation').split('\n')[0].trim();
-      const title = rawTitle.slice(0, 42) || 'New conversation';
+      const title = existing?.customTitle ? existing.title : (rawTitle.slice(0, 42) || 'New conversation');
 
       const id = sessionId || `ws-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const record = { id, title, mode: mode || 'chat', updatedAt: new Date().toISOString(), messages: cleanMsgs };
+      const record = {
+        id,
+        title,
+        customTitle: Boolean(existing?.customTitle),
+        pinned: Boolean(existing?.pinned),
+        mode: mode || 'chat',
+        updatedAt: new Date().toISOString(),
+        messages: cleanMsgs,
+      };
       this.sessions = [record, ...this.sessions.filter((s) => s.id !== id)].slice(0, this.maxSessions);
       this._save();
       return id;
+    }
+
+    togglePin(id) {
+      const target = this.get(id);
+      if (!target) return false;
+      target.pinned = !target.pinned;
+      this._save();
+      return target.pinned;
+    }
+
+    rename(id, nextTitle) {
+      const target = this.get(id);
+      const clean = String(nextTitle || '').trim();
+      if (!target || !clean) return false;
+      target.title = clean.slice(0, 80);
+      target.customTitle = true;
+      this._save();
+      return true;
     }
 
     get(id) {
@@ -596,6 +688,10 @@
         wsInput: document.getElementById('wsInput'),
         wsFileInput: document.getElementById('wsFileInput'),
         wsAttachBtn: document.getElementById('wsAttachBtn'),
+        wsPharmaDrop: document.getElementById('wsPharmaDrop'),
+        wsPharmaBtn: document.getElementById('wsPharmaBtn'),
+        wsPharmaMenu: document.getElementById('wsPharmaMenu'),
+        wsPharmaPill: document.getElementById('wsPharmaPill'),
         wsModelDrop: document.getElementById('wsModelDrop'),
         wsModelDropBtn: document.getElementById('wsModelDropBtn'),
         wsModelDropLabel: document.getElementById('wsModelDropLabel'),
@@ -604,6 +700,18 @@
         wsVoiceBtn: document.getElementById('wsVoiceBtn'),
         wsStopBtn: document.getElementById('wsStopBtn'),
         wsSendBtn: document.getElementById('wsSendBtn'),
+        wsSlashMenu: document.getElementById('wsSlashMenu'),
+        wsSlashPill: document.getElementById('wsSlashPill'),
+        wsCanvasPanel: document.getElementById('wsCanvasPanel'),
+        wsCanvasLang: document.getElementById('wsCanvasLang'),
+        wsCanvasFilename: document.getElementById('wsCanvasFilename'),
+        wsCanvasModeSwitch: document.getElementById('wsCanvasModeSwitch'),
+        wsCanvasModePill: document.getElementById('wsCanvasModePill'),
+        wsCanvasCopyBtn: document.getElementById('wsCanvasCopyBtn'),
+        wsCanvasDownloadBtn: document.getElementById('wsCanvasDownloadBtn'),
+        wsCanvasCloseBtn: document.getElementById('wsCanvasCloseBtn'),
+        wsCanvasEditor: document.getElementById('wsCanvasEditor'),
+        wsCanvasPreview: document.getElementById('wsCanvasPreview'),
 
         // Gateway (Governed Prompt Playground + Live 5-Step Request Trace)
         gwPresetGrid: document.getElementById('gwPresetGrid'),
@@ -670,6 +778,9 @@
         settingsForm: document.getElementById('settingsForm'),
         settingTemp: document.getElementById('settingTemp'),
         settingSystemPrompt: document.getElementById('settingSystemPrompt'),
+        renameChatModal: document.getElementById('renameChatModal'),
+        renameChatForm: document.getElementById('renameChatForm'),
+        renameChatInput: document.getElementById('renameChatInput'),
         deleteChatModal: document.getElementById('deleteChatModal'),
         deleteChatDesc: document.getElementById('deleteChatDesc'),
         confirmDeleteChatBtn: document.getElementById('confirmDeleteChatBtn'),
@@ -762,6 +873,177 @@
       const spaceAbove = rect.top;
       const shouldOpenUp = spaceBelow < 270 && spaceAbove > spaceBelow;
       wrap.classList.toggle('open-up', shouldOpenUp);
+    }
+
+    _extForLang(lang) {
+      const map = {
+        html: 'html', htm: 'html', svg: 'svg', go: 'go', golang: 'go',
+        python: 'py', py: 'py', sql: 'sql', javascript: 'js', js: 'js',
+        typescript: 'ts', ts: 'ts', css: 'css', json: 'json', bash: 'sh',
+        sh: 'sh', shell: 'sh', yaml: 'yml', yml: 'yml', markdown: 'md',
+        md: 'md', xml: 'xml', csv: 'csv', rust: 'rs', rs: 'rs', java: 'java',
+      };
+      return map[String(lang || '').toLowerCase()] || 'txt';
+    }
+
+    openCanvas(lang, code) {
+      const cleanLang = String(lang || 'text').toLowerCase();
+      const ext = this._extForLang(cleanLang);
+      const canPreview = cleanLang === 'html' || cleanLang === 'htm' || cleanLang === 'svg';
+      this.canvasLang = cleanLang;
+      this.canvasFilename = `chimera-canvas.${ext}`;
+      this.el.wsCanvasLang.textContent = cleanLang;
+      this.el.wsCanvasFilename.textContent = this.canvasFilename;
+      this.el.wsCanvasEditor.value = String(code || '');
+      this.el.wsCanvasModeSwitch.classList.toggle('hidden', !canPreview);
+      this.el.wsLayout.classList.add('canvas-open');
+      this.setCanvasMode(canPreview ? 'code' : 'code');
+      if (canPreview) {
+        this._updateCanvasPreview(String(code || ''), cleanLang);
+        requestAnimationFrame(() => this.syncCanvasModePill());
+      }
+    }
+
+    closeCanvas() {
+      this.el.wsLayout?.classList.remove('canvas-open');
+    }
+
+    _updateCanvasPreview(code, lang) {
+      const iframe = this.el.wsCanvasPreview;
+      if (!iframe) return;
+      if (lang === 'svg') {
+        iframe.srcdoc = `<!DOCTYPE html><html><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#faf9f7;">${code}</body></html>`;
+      } else {
+        iframe.srcdoc = code;
+      }
+    }
+
+    setCanvasMode(mode) {
+      const isPreview = mode === 'preview';
+      this.el.wsCanvasEditor.classList.toggle('hidden', isPreview);
+      this.el.wsCanvasPreview.classList.toggle('hidden', !isPreview);
+      this.el.wsCanvasModeSwitch.querySelectorAll('.ws-canvas-mode-btn').forEach((b) => {
+        const active = b.dataset.canvasMode === mode;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', String(active));
+      });
+      if (isPreview) {
+        this._updateCanvasPreview(this.el.wsCanvasEditor.value, this.canvasLang || 'html');
+      }
+      requestAnimationFrame(() => this.syncCanvasModePill());
+    }
+
+    syncCanvasModePill() {
+      const sw = this.el.wsCanvasModeSwitch;
+      const pill = this.el.wsCanvasModePill;
+      if (!sw || !pill || sw.classList.contains('hidden')) return;
+      const active = sw.querySelector('.ws-canvas-mode-btn.active');
+      if (!active || active.offsetWidth === 0) return;
+      pill.style.width = `${active.offsetWidth}px`;
+      pill.style.transform = `translate3d(${active.offsetLeft}px, 0, 0)`;
+      sw.classList.add('pill-ready');
+    }
+
+    downloadCanvas() {
+      const content = this.el.wsCanvasEditor.value || '';
+      const filename = this.canvasFilename || 'chimera-canvas.txt';
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    renderSlashMenu(commands, activeIdx = 0) {
+      const menu = this.el.wsSlashMenu;
+      const pill = this.el.wsSlashPill;
+      if (!menu) return;
+      menu.replaceChildren();
+      if (pill) menu.appendChild(pill);
+      if (!commands.length) {
+        menu.classList.remove('open', 'pill-ready');
+        return;
+      }
+      commands.forEach((c, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.role = 'option';
+        btn.className = `ws-slash-item${idx === activeIdx ? ' active' : ''}`;
+        btn.dataset.slashCmd = c.cmd;
+        btn.setAttribute('aria-selected', String(idx === activeIdx));
+
+        const cmdSpan = document.createElement('span');
+        cmdSpan.className = 'ws-slash-cmd';
+        cmdSpan.textContent = c.cmd;
+
+        const descSpan = document.createElement('span');
+        descSpan.className = 'ws-slash-desc';
+        descSpan.textContent = c.desc;
+
+        btn.append(cmdSpan, descSpan);
+        menu.appendChild(btn);
+      });
+      menu.classList.add('open');
+      requestAnimationFrame(() => this.syncSlashPill());
+    }
+
+    syncSlashPill(targetEl = null) {
+      const menu = this.el.wsSlashMenu;
+      const pill = this.el.wsSlashPill;
+      if (!menu || !pill) return;
+      const active = targetEl || menu.querySelector('.ws-slash-item.active') || menu.querySelector('.ws-slash-item');
+      if (!active || active.offsetHeight === 0) return;
+      pill.style.height = `${active.offsetHeight}px`;
+      pill.style.transform = `translate3d(0, ${active.offsetTop}px, 0)`;
+      menu.classList.add('pill-ready');
+    }
+
+    renderPharmaMenu() {
+      const menu = this.el.wsPharmaMenu;
+      const pill = this.el.wsPharmaPill;
+      if (!menu) return;
+      menu.replaceChildren();
+      if (pill) menu.appendChild(pill);
+      for (const p of PHARMA_PRESETS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.role = 'option';
+        btn.className = 'ws-pharma-item';
+        btn.dataset.pharmaId = p.id;
+        const title = document.createElement('span');
+        title.className = 'ws-pharma-item-title';
+        title.textContent = p.title;
+        const tag = document.createElement('span');
+        tag.className = 'ws-pharma-item-tag';
+        tag.textContent = p.tag;
+        btn.append(title, tag);
+        menu.appendChild(btn);
+      }
+    }
+
+    syncPharmaPill(targetEl = null) {
+      const menu = this.el.wsPharmaMenu;
+      const pill = this.el.wsPharmaPill;
+      if (!menu || !pill) return;
+      const active = targetEl || menu.querySelector('.ws-pharma-item');
+      if (!active || active.offsetHeight === 0) return;
+      pill.style.height = `${active.offsetHeight}px`;
+      pill.style.transform = `translate3d(0, ${active.offsetTop}px, 0)`;
+      menu.classList.add('pill-ready');
+    }
+
+    syncPharmaDirection() {
+      const wrap = this.el.wsPharmaDrop;
+      const btn = this.el.wsPharmaBtn;
+      if (!wrap || !btn) return;
+      const rect = btn.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const spaceAbove = rect.top;
+      wrap.classList.toggle('open-down', spaceBelow >= 300 || spaceBelow > spaceAbove);
     }
 
     syncNavPill() {
@@ -1282,28 +1564,73 @@
         container.appendChild(empty);
         return;
       }
-      for (const s of filtered) {
-        const row = document.createElement('div');
-        row.className = `ws-history-item${s.id === activeSessionId ? ' active' : ''}`;
-        row.dataset.wsSession = s.id;
-        row.setAttribute('role', 'button');
-        row.tabIndex = 0;
 
-        const title = document.createElement('span');
-        title.className = 'ws-history-title';
-        title.textContent = s.title;
+      const pinned = filtered.filter((s) => s.pinned);
+      const recent = filtered.filter((s) => !s.pinned);
 
-        const del = document.createElement('button');
-        del.className = 'ws-history-del';
-        del.dataset.wsDel = s.id;
-        del.type = 'button';
-        del.title = 'Delete chat';
-        del.setAttribute('aria-label', 'Delete chat');
-        del.textContent = '×';
+      const appendSection = (labelText, items) => {
+        if (!items.length) return;
+        const lbl = document.createElement('div');
+        lbl.className = 'ws-history-section-label';
+        lbl.textContent = labelText;
+        container.appendChild(lbl);
 
-        row.append(title, del);
-        container.appendChild(row);
-      }
+        for (const s of items) {
+          const row = document.createElement('div');
+          row.className = `ws-history-item${s.id === activeSessionId ? ' active' : ''}`;
+          row.dataset.wsSession = s.id;
+          row.setAttribute('role', 'button');
+          row.tabIndex = 0;
+
+          const title = document.createElement('span');
+          title.className = 'ws-history-title';
+          title.textContent = s.title;
+
+          const acts = document.createElement('span');
+          acts.className = 'ws-history-actions';
+
+          const pinBtn = document.createElement('button');
+          pinBtn.className = `ws-hist-act-btn${s.pinned ? ' pinned' : ''}`;
+          pinBtn.dataset.wsPin = s.id;
+          pinBtn.type = 'button';
+          pinBtn.title = s.pinned ? 'Unpin chat' : 'Pin chat';
+          pinBtn.setAttribute('aria-label', pinBtn.title);
+          pinBtn.appendChild(this._makeSvgIcon([
+            { tag: 'path', attrs: { d: 'M12 17v5' } },
+            { tag: 'path', attrs: { d: 'M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z' } },
+          ], 12));
+
+          const renBtn = document.createElement('button');
+          renBtn.className = 'ws-hist-act-btn';
+          renBtn.dataset.wsRename = s.id;
+          renBtn.type = 'button';
+          renBtn.title = 'Rename chat';
+          renBtn.setAttribute('aria-label', 'Rename chat');
+          renBtn.appendChild(this._makeSvgIcon([
+            { tag: 'path', attrs: { d: 'M12 20h9' } },
+            { tag: 'path', attrs: { d: 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z' } },
+          ], 12));
+
+          const delBtn = document.createElement('button');
+          delBtn.className = 'ws-hist-act-btn danger';
+          delBtn.dataset.wsDel = s.id;
+          delBtn.type = 'button';
+          delBtn.title = 'Delete chat';
+          delBtn.setAttribute('aria-label', 'Delete chat');
+          delBtn.appendChild(this._makeSvgIcon([
+            { tag: 'path', attrs: { d: 'M3 6h18' } },
+            { tag: 'path', attrs: { d: 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6' } },
+            { tag: 'path', attrs: { d: 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' } },
+          ], 12));
+
+          acts.append(pinBtn, renBtn, delBtn);
+          row.append(title, acts);
+          container.appendChild(row);
+        }
+      };
+
+      appendSection('Pinned', pinned);
+      appendSection('Recent Chats', recent);
       requestAnimationFrame(() => this.syncWsHistoryPill());
     }
 
@@ -1374,6 +1701,21 @@
         h2.textContent = `${this._timeGreeting()}, Chimera`;
         row.append(img, h2);
         welcome.appendChild(row);
+
+        const strip = document.createElement('div');
+        strip.className = 'ws-pharma-strip';
+        strip.setAttribute('aria-label', 'Pharma Presets');
+        for (const p of PHARMA_PRESETS) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'ws-pharma-chip';
+          chip.dataset.pharmaId = p.id;
+          chip.title = p.tag;
+          chip.textContent = p.title;
+          strip.appendChild(chip);
+        }
+        welcome.appendChild(strip);
+
         thread.appendChild(welcome);
         return;
       }
@@ -1383,10 +1725,50 @@
         row.className = m.role === 'user' ? 'msg-row user' : 'msg-row';
 
         if (m.role === 'user') {
+          if (this.editingUserIdx === idx) {
+            const editCard = document.createElement('div');
+            editCard.className = 'ws-edit-card';
+            const ta = document.createElement('textarea');
+            ta.className = 'ws-edit-textarea';
+            ta.value = m.display || m.content;
+            ta.rows = Math.min(6, Math.max(2, ta.value.split('\n').length));
+            ta.dataset.editTa = String(idx);
+            const editActs = document.createElement('div');
+            editActs.className = 'ws-edit-actions';
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'btn-secondary btn-sm';
+            cancelBtn.dataset.editCancel = '1';
+            cancelBtn.textContent = 'Cancel';
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'btn-primary btn-sm';
+            saveBtn.dataset.editSend = String(idx);
+            saveBtn.textContent = 'Send';
+            editActs.append(cancelBtn, saveBtn);
+            editCard.append(ta, editActs);
+            row.appendChild(editCard);
+            thread.appendChild(row);
+            requestAnimationFrame(() => ta.focus());
+            return;
+          }
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'ws-user-edit-btn';
+          editBtn.dataset.wsEdit = String(idx);
+          editBtn.title = 'Edit prompt';
+          editBtn.setAttribute('aria-label', 'Edit prompt');
+          editBtn.disabled = isBusy;
+          editBtn.appendChild(this._makeSvgIcon([
+            { tag: 'path', attrs: { d: 'M12 20h9' } },
+            { tag: 'path', attrs: { d: 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z' } },
+          ], 14));
+
           const bubble = document.createElement('div');
           bubble.className = 'msg-bubble-user';
           bubble.textContent = m.display || m.content;
-          row.appendChild(bubble);
+          row.append(editBtn, bubble);
           thread.appendChild(row);
           return;
         }
@@ -1395,17 +1777,84 @@
         const bubble = document.createElement('div');
         bubble.className = 'ws-reply-clean';
 
+        // Collapsible thinking accordion for <think> blocks / deepseek-r1 & /think.
+        if (m.thinking) {
+          const thinkBox = document.createElement('div');
+          const isOpen = Boolean(m.thinkOpen);
+          thinkBox.className = `ws-think-box${isOpen ? ' open' : ''}`;
+          const toggle = document.createElement('button');
+          toggle.type = 'button';
+          toggle.className = 'ws-think-toggle';
+          toggle.dataset.toggleThink = String(idx);
+          toggle.appendChild(this._makeSvgIcon([{ tag: 'polyline', attrs: { points: '9 18 15 12 9 6' } }], 13));
+          toggle.firstChild.classList.add('ws-think-chevron');
+          const lbl = document.createElement('span');
+          lbl.textContent = m.thinkingLive
+            ? 'Thinking…'
+            : `Thought for ${Math.max(1, Math.round(m.thoughtSec || 1))}s`;
+          toggle.appendChild(lbl);
+
+          const body = document.createElement('div');
+          body.className = 'ws-think-body';
+          body.textContent = m.thinking;
+
+          thinkBox.append(toggle, body);
+          bubble.appendChild(thinkBox);
+        }
+
         const bodyWrap = document.createElement('div');
-        if (m.pending) {
+        const cleanText = String(m.content || '').replace(/^\s*_Generation stopped\.?_\s*$/i, '').trim();
+        const isStopped = Boolean(m.stopped) || /^\s*_Generation stopped\.?_\s*$/i.test(String(m.content || ''));
+
+        if (m.pending && !cleanText && !m.thinking) {
           bodyWrap.appendChild(this._createTypingDots());
-        } else {
-          this.elucidator.renderToElement(m.content, bodyWrap);
+        } else if (cleanText) {
+          this.elucidator.renderToElement(cleanText, bodyWrap);
+        }
+        if (isStopped) {
+          const chip = document.createElement('div');
+          chip.className = 'ws-stopped-chip';
+          chip.textContent = 'Generation stopped';
+          bodyWrap.appendChild(chip);
         }
         bubble.appendChild(bodyWrap);
 
-        if (!m.pending && m.content) {
+        const versions = Array.isArray(m.versions) ? m.versions : [];
+        const hasVersions = versions.length > 1;
+        const activeVer = Number.isInteger(m.activeVersion) ? m.activeVersion : Math.max(0, versions.length - 1);
+
+        if (!m.pending && (cleanText || isStopped || hasVersions)) {
           const actions = document.createElement('div');
           actions.className = 'ws-reply-actions';
+
+          if (hasVersions) {
+            const vWrap = document.createElement('div');
+            vWrap.className = 'ws-version-switcher';
+            const prevBtn = document.createElement('button');
+            prevBtn.type = 'button';
+            prevBtn.className = 'ws-version-btn';
+            prevBtn.dataset.wsVerNav = 'prev';
+            prevBtn.dataset.wsIdx = String(idx);
+            prevBtn.disabled = activeVer <= 0;
+            prevBtn.title = 'Previous response';
+            prevBtn.textContent = '‹';
+
+            const vLbl = document.createElement('span');
+            vLbl.className = 'ws-version-label';
+            vLbl.textContent = `${activeVer + 1} / ${versions.length}`;
+
+            const nextBtn = document.createElement('button');
+            nextBtn.type = 'button';
+            nextBtn.className = 'ws-version-btn';
+            nextBtn.dataset.wsVerNav = 'next';
+            nextBtn.dataset.wsIdx = String(idx);
+            nextBtn.disabled = activeVer >= versions.length - 1;
+            nextBtn.title = 'Next response';
+            nextBtn.textContent = '›';
+
+            vWrap.append(prevBtn, vLbl, nextBtn);
+            actions.appendChild(vWrap);
+          }
 
           // 1. Copy
           const copyBtn = document.createElement('button');
@@ -1990,6 +2439,16 @@
       this.wsAbort = null;
       this.gwAbort = null;
       this.pendingDeleteChatId = null;
+      this.pendingRenameChatId = null;
+      this.slashCommands = [
+        { cmd: '/code', desc: 'Route to qwen3.5:4b', model: 'qwen3.5:4b', prefix: '' },
+        { cmd: '/think', desc: 'Route to deepseek-r1:1.5b', model: 'deepseek-r1:1.5b', prefix: '', allowThink: true },
+        { cmd: '/summarize', desc: 'Concise bullet summary', model: null, prefix: 'Summarize the following concisely in clear bullet points:\n\n' },
+        { cmd: '/explain', desc: 'Step-by-step explanation', model: null, prefix: 'Explain the following step by step in simple terms:\n\n' },
+        { cmd: '/fix', desc: 'Debug & improve code', model: 'qwen3.5:4b', prefix: 'Find any bugs, fix them, and briefly explain what you improved:\n\n' },
+      ];
+      this.slashMatches = [];
+      this.slashActiveIdx = 0;
       this.isBusy = false;
 
       this.depLayer = 'All';
@@ -2025,6 +2484,7 @@
     async start() {
       this._bindEvents();
       this.view.showView('dashboard');
+      this.view.renderPharmaMenu();
       this.view.renderWorkspaceFiles(this.attachments.items);
       this.view.renderTracePending(false);
       window.addEventListener('resize', () => {
@@ -2093,20 +2553,165 @@
       }
     }
 
-    async sendWorkspaceChat(rawText) {
+    _parseSlashCommand(rawText) {
+      const trimmed = String(rawText || '').trim();
+      const match = this.slashCommands.find((c) => trimmed === c.cmd || trimmed.startsWith(`${c.cmd} `));
+      if (!match) return { text: trimmed, model: this.activeModel, allowThink: /deepseek-r1/i.test(this.activeModel) };
+      const body = trimmed.slice(match.cmd.length).trim();
+      const targetModel = match.model || this.activeModel;
+      const allowThink = Boolean(match.allowThink) || /deepseek-r1/i.test(targetModel);
+      return {
+        text: body ? `${match.prefix}${body}` : match.prefix.trim(),
+        model: targetModel,
+        allowThink,
+      };
+    }
+
+    _snapshotVersion(msg) {
+      return {
+        content: msg.content || '',
+        thinking: msg.thinking || '',
+        thoughtSec: msg.thoughtSec || 0,
+        model: msg.model || this.activeModel,
+        blocked: Boolean(msg.blocked),
+        stopped: Boolean(msg.stopped),
+      };
+    }
+
+    async _streamWorkspaceAssistant(targetMsg, historyMsgs, modelToUse, allowThink) {
+      let rawBuffer = '';
+      let separateThinking = '';
+      let thinkStartedAt = null;
+      let thinkEndedAt = null;
+      let sawContent = false;
+
+      const syncParsed = () => {
+        // Parse inline <think>...</think> blocks cleanly even while streaming.
+        let thinking = separateThinking;
+        let finalText = '';
+        let inThink = false;
+        let idx = 0;
+        while (idx < rawBuffer.length) {
+          if (!inThink) {
+            const openPos = rawBuffer.indexOf('<think>', idx);
+            if (openPos === -1) {
+              finalText += rawBuffer.slice(idx);
+              break;
+            }
+            finalText += rawBuffer.slice(idx, openPos);
+            inThink = true;
+            if (thinkStartedAt === null) thinkStartedAt = performance.now();
+            idx = openPos + 7;
+          } else {
+            const closePos = rawBuffer.indexOf('</think>', idx);
+            if (closePos === -1) {
+              thinking += rawBuffer.slice(idx);
+              break;
+            }
+            thinking += rawBuffer.slice(idx, closePos);
+            inThink = false;
+            if (thinkEndedAt === null) thinkEndedAt = performance.now();
+            idx = closePos + 8;
+          }
+        }
+
+        const trimmedFinal = finalText.trimStart();
+        const trimmedThink = thinking.trim();
+        if (trimmedThink && thinkStartedAt === null) thinkStartedAt = performance.now();
+        if (trimmedFinal && !sawContent) {
+          sawContent = true;
+          if (thinkEndedAt === null && thinkStartedAt !== null) thinkEndedAt = performance.now();
+          // Auto-collapse once the final answer begins streaming.
+          targetMsg.thinkOpen = false;
+        }
+        targetMsg.thinking = trimmedThink;
+        targetMsg.thinkingLive = Boolean(trimmedThink && !sawContent && (inThink || separateThinking));
+        if (thinkStartedAt !== null) {
+          const end = thinkEndedAt || performance.now();
+          targetMsg.thoughtSec = Math.max(1, (end - thinkStartedAt) / 1000);
+        }
+        targetMsg.content = trimmedFinal;
+      };
+
+      await this.api.streamGateway(
+        {
+          model: modelToUse,
+          messages: historyMsgs,
+          temperature: this.settings.current.temperature,
+          system_prompt: this.settings.current.systemPrompt,
+          allow_think: allowThink,
+        },
+        {
+          signal: this.wsAbort.signal,
+          onEvent: (eventName, data) => {
+            if (eventName === 'thinking') {
+              if (thinkStartedAt === null) thinkStartedAt = performance.now();
+              separateThinking += String(data.text || '');
+              syncParsed();
+              this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
+            } else if (eventName === 'token') {
+              rawBuffer += String(data.text || '');
+              syncParsed();
+              this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
+            } else if (eventName === 'done') {
+              if (thinkStartedAt !== null && thinkEndedAt === null) thinkEndedAt = performance.now();
+              syncParsed();
+              targetMsg.thinkingLive = false;
+              targetMsg.thinkOpen = false;
+              targetMsg.pending = false;
+              targetMsg.model = data.model || modelToUse;
+              targetMsg.blocked = Boolean(data.blocked);
+              targetMsg.latency_ms = data.trace?.latency_ms;
+              this.lastGwTrace = data.trace || null;
+              this.lastGwHash = data.short_hash || '';
+              if (this.lastGwTrace) this.view.renderTrace(this.lastGwTrace, this.lastGwHash);
+            } else if (eventName === 'error') {
+              targetMsg.pending = false;
+              targetMsg.thinkingLive = false;
+              targetMsg.blocked = true;
+              targetMsg.content = `**Workspace Error:** ${data.error || 'Streaming error'}`;
+            }
+          },
+        }
+      );
+
+      syncParsed();
+      targetMsg.thinkingLive = false;
+      targetMsg.thinkOpen = false;
+    }
+
+    async sendWorkspaceChat(rawText, options = {}) {
       if (this.isBusy) return;
-      const cleanText = rawText.trim();
+      const cleanText = String(rawText || '').trim();
       if (!cleanText && !this.attachments.items.length) return;
 
       if (this.voice.isListening) this.voice.stop();
+      this.view.renderSlashMenu([]);
 
-      const promptForModel = this.attachments.formatForPrompt(cleanText);
-      const displayText = this.attachments.formatDisplayLabel(cleanText);
+      const parsedSlash = this._parseSlashCommand(cleanText);
+      const effectiveText = options.rawPrompt ? cleanText : (parsedSlash.text || cleanText);
+      const targetModel = options.modelOverride || parsedSlash.model;
+      const allowThink = Boolean(options.allowThink) || parsedSlash.allowThink;
+
+      const promptForModel = this.attachments.formatForPrompt(effectiveText);
+      const displayText = options.displayLabel || this.attachments.formatDisplayLabel(cleanText);
 
       this.wsMessages.push({ role: 'user', content: promptForModel, display: displayText });
-      const pending = { role: 'assistant', model: this.activeModel, content: '', pending: true };
+      const pending = {
+        role: 'assistant',
+        model: targetModel,
+        content: '',
+        thinking: '',
+        thinkOpen: true,
+        thinkingLive: allowThink,
+        thoughtSec: 0,
+        pending: true,
+        stopped: false,
+        versions: [],
+        activeVersion: 0,
+      };
       this.wsMessages.push(pending);
-      this.view.el.wsInput.value = '';
+      if (!options.keepInput) this.view.el.wsInput.value = '';
       this.attachments.clear();
       this.view.renderWorkspaceFiles(this.attachments.items);
 
@@ -2115,32 +2720,29 @@
       this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
 
       try {
-        const res = await this.api.chatGateway({
-          model: this.activeModel,
-          messages: this.wsMessages.filter((m) => !m.pending).map((m) => ({ role: m.role, content: m.content })),
-          temperature: this.settings.current.temperature,
-          system_prompt: this.settings.current.systemPrompt,
-        }, this.wsAbort.signal);
+        const outbound = this.wsMessages
+          .filter((m) => !m.pending)
+          .map((m) => ({ role: m.role, content: m.content }));
+        await this._streamWorkspaceAssistant(pending, outbound, targetModel, allowThink);
         pending.pending = false;
-        pending.model = res.model || this.activeModel;
-        pending.content = res.reply;
-        pending.blocked = res.blocked;
-        pending.latency_ms = res.trace?.latency_ms;
+        pending.versions = [this._snapshotVersion(pending)];
+        pending.activeVersion = 0;
         this.wsSessionId = this.history.upsert(this.wsSessionId, this.wsMessages, 'chat');
         this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
-        this.lastGwTrace = res.trace;
-        this.lastGwHash = await this._shortSha256(`${res.trace?.audit_id || ''}:${res.model || ''}:${displayText}`);
-        this.view.renderTrace(res.trace, this.lastGwHash);
         await this.refreshAll();
       } catch (err) {
         pending.pending = false;
+        pending.thinkingLive = false;
+        pending.thinkOpen = false;
         if (err.name === 'AbortError') {
-          pending.content = '_Generation stopped._';
-          this.view.toast('Stopped');
+          pending.stopped = true;
+          this.view.toast('Generation stopped');
         } else {
           pending.blocked = true;
           pending.content = `**Workspace Error:** ${err.message}`;
         }
+        pending.versions = [this._snapshotVersion(pending)];
+        pending.activeVersion = 0;
         this.wsSessionId = this.history.upsert(this.wsSessionId, this.wsMessages, 'chat');
         this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
       } finally {
@@ -2150,50 +2752,76 @@
       }
     }
 
-    async regenerateWorkspaceReply(assistantIdx) {
+    async _rerunAssistantVersion(assistantIdx, userPromptOverride = null) {
       if (this.isBusy) return;
-      let userMsg = null;
-      for (let i = assistantIdx - 1; i >= 0; i -= 1) {
-        if (this.wsMessages[i]?.role === 'user') {
-          userMsg = this.wsMessages[i];
-          break;
-        }
+      const userIdx = assistantIdx - 1;
+      const userMsg = this.wsMessages[userIdx];
+      if (!userMsg || userMsg.role !== 'user') return;
+
+      const existingAssistant = this.wsMessages[assistantIdx];
+      const priorVersions = Array.isArray(existingAssistant?.versions) && existingAssistant.versions.length
+        ? existingAssistant.versions.slice()
+        : (existingAssistant && !existingAssistant.pending ? [this._snapshotVersion(existingAssistant)] : []);
+
+      if (userPromptOverride !== null) {
+        userMsg.display = userPromptOverride;
+        userMsg.content = userPromptOverride;
       }
-      if (!userMsg) return;
-      this.wsMessages = this.wsMessages.slice(0, assistantIdx);
-      const pending = { role: 'assistant', model: this.activeModel, content: '', pending: true };
-      this.wsMessages.push(pending);
+
+      const parsed = this._parseSlashCommand(userMsg.display || userMsg.content);
+      const targetMsg = {
+        role: 'assistant',
+        model: parsed.model,
+        content: '',
+        thinking: '',
+        thinkOpen: true,
+        thinkingLive: parsed.allowThink,
+        thoughtSec: 0,
+        pending: true,
+        stopped: false,
+        versions: priorVersions,
+        activeVersion: priorVersions.length,
+      };
+      this.wsMessages[assistantIdx] = targetMsg;
+      this.wsMessages = this.wsMessages.slice(0, assistantIdx + 1);
+      this.view.editingUserIdx = null;
+
       this.isBusy = true;
       this.wsAbort = new AbortController();
       this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
 
       try {
-        const res = await this.api.chatGateway({
-          model: this.activeModel,
-          messages: this.wsMessages.filter((m) => !m.pending).map((m) => ({ role: m.role, content: m.content })),
-          temperature: this.settings.current.temperature,
-          system_prompt: this.settings.current.systemPrompt,
-        }, this.wsAbort.signal);
-        pending.pending = false;
-        pending.model = res.model || this.activeModel;
-        pending.content = res.reply;
-        pending.blocked = res.blocked;
-        pending.latency_ms = res.trace?.latency_ms;
+        const outbound = this.wsMessages
+          .slice(0, assistantIdx)
+          .map((m) => ({ role: m.role, content: m.content }));
+        await this._streamWorkspaceAssistant(targetMsg, outbound, parsed.model, parsed.allowThink);
+        targetMsg.pending = false;
+        targetMsg.versions = [...priorVersions, this._snapshotVersion(targetMsg)];
+        targetMsg.activeVersion = targetMsg.versions.length - 1;
         this.wsSessionId = this.history.upsert(this.wsSessionId, this.wsMessages, 'chat');
         this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
       } catch (err) {
-        pending.pending = false;
+        targetMsg.pending = false;
+        targetMsg.thinkingLive = false;
+        targetMsg.thinkOpen = false;
         if (err.name === 'AbortError') {
-          pending.content = '_Generation stopped._';
+          targetMsg.stopped = true;
+          this.view.toast('Generation stopped');
         } else {
-          pending.blocked = true;
-          pending.content = `**Workspace Error:** ${err.message}`;
+          targetMsg.blocked = true;
+          targetMsg.content = `**Workspace Error:** ${err.message}`;
         }
+        targetMsg.versions = [...priorVersions, this._snapshotVersion(targetMsg)];
+        targetMsg.activeVersion = targetMsg.versions.length - 1;
       } finally {
         this.wsAbort = null;
         this.isBusy = false;
         this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, false);
       }
+    }
+
+    async regenerateWorkspaceReply(assistantIdx) {
+      await this._rerunAssistantVersion(assistantIdx, null);
     }
 
     async sendChat(rawText) {
@@ -2338,6 +2966,46 @@
         this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
       });
       el.wsAttachBtn.addEventListener('click', () => el.wsFileInput.click());
+      const closeWsPharma = () => {
+        el.wsPharmaDrop?.classList.remove('open', 'open-down');
+        el.wsPharmaBtn?.setAttribute('aria-expanded', 'false');
+      };
+      const applyPharmaPreset = (presetId) => {
+        const preset = PHARMA_PRESETS.find((p) => p.id === presetId);
+        if (!preset) return;
+        el.wsInput.value = preset.prompt;
+        if (preset.model && (preset.model === 'auto' || this.models.some((m) => m.name === preset.model))) {
+          this.activeModel = preset.model;
+          this.view.renderModels(this.models, this.activeModel, this.searchQuery);
+        }
+        closeWsPharma();
+        el.wsInput.focus();
+        el.wsInput.setSelectionRange(el.wsInput.value.length, el.wsInput.value.length);
+        this.view.toast(`Loaded preset: ${preset.title}`);
+      };
+      el.wsPharmaBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const willOpen = !el.wsPharmaDrop.classList.contains('open');
+        if (willOpen) {
+          this.view.syncPharmaDirection();
+          el.wsPharmaDrop.classList.add('open');
+          el.wsPharmaBtn.setAttribute('aria-expanded', 'true');
+          requestAnimationFrame(() => this.view.syncPharmaPill());
+        } else {
+          closeWsPharma();
+        }
+      });
+      el.wsPharmaMenu?.addEventListener('mouseover', (e) => {
+        const item = e.target.closest('.ws-pharma-item');
+        if (item) this.view.syncPharmaPill(item);
+      });
+      el.wsPharmaMenu?.addEventListener('click', (e) => {
+        const item = e.target.closest('[data-pharma-id]');
+        if (item) applyPharmaPreset(item.dataset.pharmaId);
+      });
+      document.addEventListener('click', (e) => {
+        if (el.wsPharmaDrop && !el.wsPharmaDrop.contains(e.target)) closeWsPharma();
+      });
       el.wsFileInput.addEventListener('change', async (e) => {
         const { added, skipped } = await this.attachments.addFiles(e.target.files);
         el.wsFileInput.value = '';
@@ -2402,6 +3070,25 @@
         el.wsInput.focus();
       });
       el.wsHistoryList.addEventListener('click', (e) => {
+        const pin = e.target.closest('[data-ws-pin]');
+        if (pin) {
+          e.stopPropagation();
+          const nowPinned = this.history.togglePin(pin.dataset.wsPin);
+          this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
+          this.view.toast(nowPinned ? 'Chat pinned' : 'Chat unpinned');
+          return;
+        }
+        const ren = e.target.closest('[data-ws-rename]');
+        if (ren) {
+          e.stopPropagation();
+          const renId = ren.dataset.wsRename;
+          const target = this.history.get(renId);
+          this.pendingRenameChatId = renId;
+          if (el.renameChatInput) el.renameChatInput.value = target?.title || '';
+          this.view.openModal('renameChatModal');
+          requestAnimationFrame(() => el.renameChatInput?.focus());
+          return;
+        }
         const del = e.target.closest('[data-ws-del]');
         if (del) {
           e.stopPropagation();
@@ -2422,8 +3109,94 @@
         if (!found) return;
         this.wsSessionId = found.id;
         this.wsMessages = found.messages.map((m) => ({ ...m }));
+        this.view.editingUserIdx = null;
         this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
         this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, false);
+      });
+      el.renameChatForm?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const renId = this.pendingRenameChatId;
+        this.pendingRenameChatId = null;
+        const nextTitle = el.renameChatInput?.value || '';
+        this.view.closeModal('renameChatModal');
+        if (renId && this.history.rename(renId, nextTitle)) {
+          this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
+          this.view.toast('Chat renamed');
+        }
+      });
+
+      // Side-by-side Canvas panel events
+      el.wsCanvasCloseBtn?.addEventListener('click', () => this.view.closeCanvas());
+      el.wsCanvasCopyBtn?.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(el.wsCanvasEditor.value || '');
+          el.wsCanvasCopyBtn.classList.add('copied');
+          el.wsCanvasCopyBtn.textContent = 'Copied!';
+          clearTimeout(el.wsCanvasCopyBtn._copyTimer);
+          el.wsCanvasCopyBtn._copyTimer = setTimeout(() => {
+            el.wsCanvasCopyBtn.classList.remove('copied');
+            el.wsCanvasCopyBtn.textContent = 'Copy';
+          }, 1600);
+        } catch {}
+      });
+      el.wsCanvasDownloadBtn?.addEventListener('click', () => {
+        this.view.downloadCanvas();
+        this.view.toast(`Downloaded ${this.view.canvasFilename || 'snippet'}`);
+      });
+      el.wsCanvasModeSwitch?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-canvas-mode]');
+        if (!btn) return;
+        this.view.setCanvasMode(btn.dataset.canvasMode);
+      });
+      let canvasPreviewTimer = null;
+      el.wsCanvasEditor?.addEventListener('input', () => {
+        if (el.wsCanvasPreview?.classList.contains('hidden')) return;
+        clearTimeout(canvasPreviewTimer);
+        canvasPreviewTimer = setTimeout(() => {
+          this.view._updateCanvasPreview(el.wsCanvasEditor.value, this.view.canvasLang || 'html');
+        }, 220);
+      });
+      el.wsCanvasPanel?.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-canvas-action]');
+        if (!chip) return;
+        const lang = this.view.canvasLang || 'code';
+        const code = el.wsCanvasEditor.value || '';
+        const prompts = {
+          comments: `Add clear, helpful inline comments to this ${lang} code:\n\n\`\`\`${lang}\n${code}\n\`\`\``,
+          bugs: `Review this ${lang} code for bugs or edge cases, fix them, and return the improved code:\n\n\`\`\`${lang}\n${code}\n\`\`\``,
+          explain: `Explain how this ${lang} code works step by step:\n\n\`\`\`${lang}\n${code}\n\`\`\``,
+        };
+        const msg = prompts[chip.dataset.canvasAction];
+        if (msg) this.sendWorkspaceChat(msg, { rawPrompt: true, modelOverride: 'qwen3.5:4b' });
+      });
+
+      // Slash commands (/) popover inside composer
+      const updateSlashMenu = () => {
+        const val = el.wsInput.value;
+        if (!val.startsWith('/') || val.includes('\n') || val.includes(' ')) {
+          this.slashMatches = [];
+          this.view.renderSlashMenu([]);
+          return;
+        }
+        const q = val.toLowerCase();
+        this.slashMatches = this.slashCommands.filter((c) => c.cmd.startsWith(q));
+        this.slashActiveIdx = 0;
+        this.view.renderSlashMenu(this.slashMatches, this.slashActiveIdx);
+      };
+      const applySlashCommand = (cmd) => {
+        el.wsInput.value = `${cmd} `;
+        this.slashMatches = [];
+        this.view.renderSlashMenu([]);
+        el.wsInput.focus();
+      };
+      el.wsInput.addEventListener('input', updateSlashMenu);
+      el.wsSlashMenu?.addEventListener('mouseover', (e) => {
+        const btn = e.target.closest('.ws-slash-item');
+        if (btn) this.view.syncSlashPill(btn);
+      });
+      el.wsSlashMenu?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-slash-cmd]');
+        if (btn) applySlashCommand(btn.dataset.slashCmd);
       });
       el.confirmDeleteChatBtn.addEventListener('click', () => {
         const delId = this.pendingDeleteChatId;
@@ -2440,6 +3213,76 @@
         this.view.toast('Chat deleted');
       });
       el.wsChatThread.addEventListener('click', async (e) => {
+        const pharmaChip = e.target.closest('[data-pharma-id]');
+        if (pharmaChip) {
+          applyPharmaPreset(pharmaChip.dataset.pharmaId);
+          return;
+        }
+        const openCanvasBtn = e.target.closest('[data-open-canvas]');
+        if (openCanvasBtn) {
+          const code = openCanvasBtn.closest('.code-block')?.querySelector('code')?.textContent || '';
+          this.view.openCanvas(openCanvasBtn.dataset.canvasLang || 'text', code);
+          return;
+        }
+        const thinkToggle = e.target.closest('[data-toggle-think]');
+        if (thinkToggle) {
+          const idx = Number(thinkToggle.dataset.toggleThink);
+          const msg = this.wsMessages[idx];
+          if (msg) {
+            msg.thinkOpen = !msg.thinkOpen;
+            this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, this.isBusy);
+          }
+          return;
+        }
+        const editBtn = e.target.closest('[data-ws-edit]');
+        if (editBtn) {
+          this.view.editingUserIdx = Number(editBtn.dataset.wsEdit);
+          this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, this.isBusy);
+          return;
+        }
+        if (e.target.closest('[data-edit-cancel]')) {
+          this.view.editingUserIdx = null;
+          this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, this.isBusy);
+          return;
+        }
+        const editSend = e.target.closest('[data-edit-send]');
+        if (editSend) {
+          const userIdx = Number(editSend.dataset.editSend);
+          const ta = el.wsChatThread.querySelector(`[data-edit-ta="${userIdx}"]`);
+          const nextText = (ta?.value || '').trim();
+          if (!nextText) return;
+          const nextMsg = this.wsMessages[userIdx + 1];
+          if (nextMsg && nextMsg.role === 'assistant') {
+            await this._rerunAssistantVersion(userIdx + 1, nextText);
+          } else {
+            this.view.editingUserIdx = null;
+            this.wsMessages[userIdx].display = nextText;
+            this.wsMessages[userIdx].content = nextText;
+            this.wsMessages = this.wsMessages.slice(0, userIdx + 1);
+            await this.sendWorkspaceChat(nextText, { rawPrompt: true });
+          }
+          return;
+        }
+        const verBtn = e.target.closest('[data-ws-ver-nav]');
+        if (verBtn) {
+          const idx = Number(verBtn.dataset.wsIdx);
+          const msg = this.wsMessages[idx];
+          if (!msg || !Array.isArray(msg.versions) || msg.versions.length < 2) return;
+          const cur = Number.isInteger(msg.activeVersion) ? msg.activeVersion : msg.versions.length - 1;
+          const nextIdx = verBtn.dataset.wsVerNav === 'prev' ? Math.max(0, cur - 1) : Math.min(msg.versions.length - 1, cur + 1);
+          const snap = msg.versions[nextIdx];
+          if (!snap) return;
+          msg.activeVersion = nextIdx;
+          msg.content = snap.content;
+          msg.thinking = snap.thinking;
+          msg.thoughtSec = snap.thoughtSec;
+          msg.model = snap.model;
+          msg.blocked = snap.blocked;
+          msg.stopped = snap.stopped;
+          if (this.wsSessionId) this.history.upsert(this.wsSessionId, this.wsMessages, 'chat');
+          this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, this.isBusy);
+          return;
+        }
         const copyBtn = e.target.closest('[data-copy-code]');
         if (copyBtn) {
           const code = copyBtn.closest('.code-block')?.querySelector('code')?.textContent || '';
@@ -2529,6 +3372,30 @@
         }
       });
       el.wsInput.addEventListener('keydown', (e) => {
+        if (this.slashMatches.length) {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            this.slashActiveIdx = (this.slashActiveIdx + 1) % this.slashMatches.length;
+            this.view.renderSlashMenu(this.slashMatches, this.slashActiveIdx);
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            this.slashActiveIdx = (this.slashActiveIdx - 1 + this.slashMatches.length) % this.slashMatches.length;
+            this.view.renderSlashMenu(this.slashMatches, this.slashActiveIdx);
+            return;
+          }
+          if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+            e.preventDefault();
+            applySlashCommand(this.slashMatches[this.slashActiveIdx].cmd);
+            return;
+          }
+          if (e.key === 'Escape') {
+            this.slashMatches = [];
+            this.view.renderSlashMenu([]);
+            return;
+          }
+        }
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
           this.sendWorkspaceChat(el.wsInput.value);

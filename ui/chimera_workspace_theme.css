@@ -2875,6 +2875,643 @@ body:not(.snow-active) .composer-snow-cap {
   .gw-metrics-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* ==========================================================================
+   AI Workspace Next-Stage Upgrade:
+     1. Side-by-Side Canvas Panel (Code | Preview + Download + Quick Actions)
+     2. Collapsible Thinking Accordion (<think>)
+     3. Edit User Prompt + Response Versioning (< 1 / 2 >)
+     4. Slash Commands (/) Popover with Sliding Highlight
+     5. Pin / Rename / Delete Actions in Recent Chats
+     6. Clean Muted "Generation stopped" Status Chip
+   ========================================================================== */
+
+/* Code block header actions: Open in Canvas + Copy */
+.code-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.code-canvas-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  transition: background 150ms var(--ease), border-color 150ms var(--ease), transform 140ms var(--ease);
+}
+.code-canvas-btn:hover {
+  background: #ffe6d9;
+  border-color: #ffb896;
+}
+.code-canvas-btn:active { transform: scale(0.96); }
+
+/* 3-column layout when Canvas panel is open */
+.ws-layout.canvas-open {
+  grid-template-columns: 240px minmax(0, 1fr) minmax(380px, 46%);
+}
+.ws-layout.rail-collapsed.canvas-open {
+  grid-template-columns: 0 minmax(0, 1fr) minmax(420px, 50%);
+}
+
+.ws-canvas-panel {
+  display: none;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: #ffffff;
+  border-left: 1px solid var(--border);
+  box-shadow: -8px 0 28px rgba(21, 24, 28, 0.05);
+  overflow: hidden;
+  font-family: var(--font-sans);
+  animation: wsCanvasSlideIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ws-layout.canvas-open .ws-canvas-panel {
+  display: flex;
+}
+
+@keyframes wsCanvasSlideIn {
+  from { opacity: 0; transform: translateX(22px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.ws-canvas-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  background: #faf9f7;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.ws-canvas-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ws-canvas-lang {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--brand);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+}
+.ws-canvas-filename {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-canvas-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ws-canvas-close {
+  width: 28px;
+  height: 28px;
+  font-size: 18px;
+  line-height: 1;
+  border-radius: 9px;
+}
+
+.ws-canvas-mode-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 10px;
+  background: #f0f1f4;
+  border: 1px solid var(--border);
+}
+.ws-canvas-mode-pill {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 0;
+  border-radius: 7px;
+  background: #ffffff;
+  border: 1px solid var(--brand-border);
+  box-shadow: 0 1px 3px rgba(255, 74, 3, 0.12);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), width 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+.ws-canvas-mode-switch.pill-ready .ws-canvas-mode-pill { opacity: 1; }
+.ws-canvas-mode-btn {
+  position: relative;
+  z-index: 1;
+  border: none;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  transition: color 150ms var(--ease);
+}
+.ws-canvas-mode-btn.active { color: var(--brand); font-weight: 700; }
+
+.ws-canvas-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: #ffffff;
+}
+.ws-canvas-editor {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: none;
+  outline: none;
+  resize: none;
+  padding: 16px 18px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.62;
+  color: #15181c;
+  background: #ffffff;
+  tab-size: 2;
+}
+.ws-canvas-preview {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: none;
+  background: #ffffff;
+}
+
+.ws-canvas-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  background: #faf9f7;
+  border-top: 1px solid var(--border);
+}
+.ws-canvas-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  transition: all 150ms var(--ease);
+}
+.ws-canvas-chip:hover {
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand);
+  transform: translateY(-1px);
+}
+
+/* Collapsible Thinking Accordion (<think>) */
+.ws-think-box {
+  margin-bottom: 10px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: #faf9f7;
+  overflow: hidden;
+  font-family: var(--font-sans);
+}
+.ws-think-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.ws-think-toggle:hover { background: #f2f0ec; color: var(--ink); }
+.ws-think-chevron {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+.ws-think-box.open .ws-think-chevron {
+  transform: rotate(90deg);
+}
+.ws-think-body {
+  display: none;
+  padding: 0 14px 12px 28px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-top: 1px solid rgba(21, 24, 28, 0.05);
+  max-height: 280px;
+  overflow-y: auto;
+}
+.ws-think-box.open .ws-think-body {
+  display: block;
+  padding-top: 10px;
+}
+
+/* Edit User Prompt + Inline Editor */
+.msg-row.user {
+  align-items: center;
+  gap: 8px;
+}
+.ws-user-edit-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  opacity: 0;
+  transition: opacity 150ms var(--ease), background 140ms var(--ease), color 140ms var(--ease);
+}
+.msg-row.user:hover .ws-user-edit-btn,
+.msg-row.user:focus-within .ws-user-edit-btn {
+  opacity: 1;
+}
+.ws-user-edit-btn:hover {
+  background: #eceff3;
+  color: var(--ink);
+}
+.ws-edit-card {
+  width: min(720px, 100%);
+  padding: 12px;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1px solid var(--brand-border);
+  box-shadow: 0 0 0 3px rgba(255, 74, 3, 0.08), var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ws-edit-textarea {
+  width: 100%;
+  min-height: 60px;
+  border: none;
+  outline: none;
+  resize: vertical;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: transparent;
+}
+.ws-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Response Versioning Switcher (< 1 / 2 >) */
+.ws-version-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 6px;
+  padding: 2px 4px;
+  border-radius: 9px;
+  background: #f2f3f6;
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+.ws-version-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background 130ms ease, color 130ms ease;
+}
+.ws-version-btn:hover:not(:disabled) {
+  background: #ffffff;
+  color: var(--brand);
+}
+.ws-version-btn:disabled { opacity: 0.32; cursor: not-allowed; }
+.ws-version-label { padding: 0 4px; }
+
+/* Slash Commands (/) Popover Menu */
+.ws-slash-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: min(320px, 100%);
+  padding: 6px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  box-shadow: 0 18px 42px rgba(21, 24, 28, 0.14), 0 2px 8px rgba(21, 24, 28, 0.06);
+  z-index: 85;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  opacity: 0;
+  transform: translateY(8px) scale(0.97);
+  transform-origin: bottom left;
+  pointer-events: none;
+  font-family: var(--font-sans);
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ws-slash-menu.open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+.ws-slash-pill {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 0;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), height 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+.ws-slash-menu.pill-ready .ws-slash-pill { opacity: 1; }
+.ws-slash-item {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+}
+.ws-slash-cmd {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--brand);
+}
+.ws-slash-desc {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+/* Recent Chats: Pinned section + Pin / Rename / Delete hover actions */
+.ws-history-section-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  padding: 8px 6px 2px;
+}
+.ws-history-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity 130ms var(--ease);
+}
+.ws-history-item:hover .ws-history-actions,
+.ws-history-item.active .ws-history-actions {
+  opacity: 1;
+}
+.ws-hist-act-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+.ws-hist-act-btn:hover { background: rgba(21, 24, 28, 0.08); color: var(--ink); }
+.ws-hist-act-btn.pinned { color: var(--brand); }
+.ws-hist-act-btn.danger:hover { background: var(--danger-soft); color: var(--danger); }
+
+/* Clean muted italic "Generation stopped" status chip */
+.ws-stopped-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  background: #f1f3f6;
+  border: 1px solid var(--border);
+  color: var(--ink-3);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-style: italic;
+  font-weight: 500;
+}
+
+@media (max-width: 1180px) {
+  .ws-layout.canvas-open {
+    grid-template-columns: 0 minmax(0, 1fr) minmax(340px, 50%);
+  }
+}
+@media (max-width: 820px) {
+  .ws-layout.canvas-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ws-layout.canvas-open .ws-canvas-panel {
+    position: fixed;
+    inset: 68px 0 0 0;
+    z-index: 65;
+  }
+}
+
+/* ==========================================================================
+   Pharma Presets (Composer Quick-Pick Drawer + Welcome Strip)
+   ========================================================================== */
+.ws-pharma-drop {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-sans);
+}
+.ws-pharma-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid #e6e2da;
+  background: #faf9f6;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
+}
+.ws-pharma-btn:hover,
+.ws-pharma-drop.open .ws-pharma-btn {
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+  color: var(--brand);
+}
+.ws-pharma-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: min(350px, 82vw);
+  max-height: min(360px, 50vh);
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  box-shadow: 0 18px 42px rgba(21, 24, 28, 0.14), 0 2px 8px rgba(21, 24, 28, 0.06);
+  z-index: 86;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  opacity: 0;
+  transform: translateY(8px) scale(0.97);
+  transform-origin: bottom left;
+  pointer-events: none;
+  transition: opacity 190ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ws-pharma-drop.open .ws-pharma-menu {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+.ws-pharma-drop.open-down .ws-pharma-menu {
+  top: calc(100% + 8px);
+  bottom: auto;
+  transform-origin: top left;
+  transform: translateY(-6px) scale(0.97);
+}
+.ws-pharma-drop.open.open-down .ws-pharma-menu {
+  transform: translateY(0) scale(1);
+}
+.ws-pharma-pill {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 0;
+  height: 46px;
+  border-radius: 10px;
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), height 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+.ws-pharma-menu.pill-ready .ws-pharma-pill { opacity: 1; }
+.ws-pharma-item {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+}
+.ws-pharma-item-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.25;
+}
+.ws-pharma-item-tag {
+  font-size: 11px;
+  color: var(--ink-3);
+  line-height: 1.3;
+}
+
+.ws-pharma-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 18px;
+  max-width: 760px;
+  font-family: var(--font-sans);
+}
+.ws-pharma-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+  transition: all 150ms var(--ease);
+}
+.ws-pharma-chip:hover {
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand);
+  transform: translateY(-1px);
+}
+@media (max-width: 720px) {
+  .ws-pharma-btn span { display: none; }
+}
+
+
+
 
 
 
