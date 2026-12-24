@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 import mimetypes
 import re
 import sys
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -44,6 +46,15 @@ class ChimeraSovereignApp:
         self.validator = ChimeraPolicyValidator()
         self.reckoner = ChimeraContinuityReckoner()
         self.gateway = ChimeraGatewayAdapter()
+        self.sync_local_dependencies()
+
+    def sync_local_dependencies(self) -> None:
+        """Ensure real local stack and installed Ollama models appear in SQLite dependencies."""
+        try:
+            ollama = self.gateway.list_local_models(timeout_sec=2.0)
+            self.storage.sync_local_stack_dependencies(ollama.get("models", []))
+        except Exception:
+            pass
 
     AUTO_ROUTER_RULES: tuple[dict[str, Any], ...] = (
         {
@@ -274,6 +285,11 @@ class ChimeraSovereignApp:
             "missing_models": missing_txt_models,
             "total_requests": metrics["total_requests"],
             "blocked_requests": metrics["blocked_requests"],
+            "masked_requests": metrics["masked_requests"],
+            "avg_latency_ms": metrics["avg_latency_ms"],
+            "recent_requests": metrics["recent_requests"],
+            "activity_events": metrics["activity_events"],
+            "loaded_models": models_payload["loaded_models"],
             "sovereign_pct": metrics["sovereign_pct"],
             "exit_ready_count": metrics["exit_ready_count"],
             "total_dependencies": metrics["total_dependencies"],
@@ -286,11 +302,11 @@ class ChimeraSovereignApp:
             "telemetry": telemetry,
         }
 
-    def handle_gateway_chat(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        """Run classify -> protect -> policy check -> route -> log for every prompt."""
+    def prepare_gateway_request(self, payload: dict[str, Any]) -> tuple[dict[str, Any] | None, tuple[int, dict[str, Any]] | None]:
+        """Validate, route, classify, protect, and evaluate policy for a gateway prompt."""
         model = str(payload.get("model") or "").strip()
         if not model:
-            return HTTPStatus.BAD_REQUEST, {"error": "No model selected."}
+            return None, (HTTPStatus.BAD_REQUEST, {"error": "No model selected."})
 
         raw_messages = payload.get("messages") or []
         temperature = max(0.0, min(1.5, float(payload.get("temperature") if payload.get("temperature") is not None else 0.4)))
@@ -302,7 +318,7 @@ class ChimeraSovereignApp:
                 last_user = str(msg.get("content") or "")
                 break
         if not last_user.strip():
-            return HTTPStatus.BAD_REQUEST, {"error": "A non-empty user message is required."}
+            return None, (HTTPStatus.BAD_REQUEST, {"error": "A non-empty user message is required."})
 
         auto_note = ""
         if model.lower() == "auto":
@@ -331,6 +347,33 @@ class ChimeraSovereignApp:
                 continue
             content = evaluation.protected_prompt if idx == last_user_idx else str(msg.get("content") or "")
             outbound_messages.append({"role": role, "content": content})
+
+        return {
+            "model": model,
+            "temperature": temperature,
+            "last_user": last_user,
+            "is_external": is_external,
+            "evaluation": evaluation,
+            "outbound_messages": outbound_messages,
+        }, None
+
+    @staticmethod
+    def _short_hash(audit_id: int | None, model: str, text: str) -> str:
+        digest = hashlib.sha256(f"{audit_id}:{model}:{text}".encode("utf-8")).hexdigest()
+        return digest[:10]
+
+    def handle_gateway_chat(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        """Run classify -> protect -> policy check -> route -> log for every prompt."""
+        ctx, err = self.prepare_gateway_request(payload)
+        if err:
+            return err
+        assert ctx is not None
+        model = ctx["model"]
+        temperature = ctx["temperature"]
+        last_user = ctx["last_user"]
+        is_external = ctx["is_external"]
+        evaluation = ctx["evaluation"]
+        outbound_messages = ctx["outbound_messages"]
 
         if evaluation.decision == "Blocked":
             audit = self.storage.record_audit_log({
@@ -511,6 +554,7 @@ def make_handler(app: ChimeraSovereignApp):
                 return
 
             if path == "/api/dependencies":
+                app.sync_local_dependencies()
                 layer = (query.get("layer") or ["All"])[0]
                 self._send_json(HTTPStatus.OK, {"dependencies": app.storage.list_dependencies(layer)})
                 return
@@ -571,6 +615,10 @@ def make_handler(app: ChimeraSovereignApp):
                 payload = self._read_json()
             except (ValueError, json.JSONDecodeError) as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+
+            if path == "/api/gateway/stream":
+                self._handle_gateway_stream(payload)
                 return
 
             if path == "/api/gateway/chat":
@@ -644,21 +692,154 @@ def make_handler(app: ChimeraSovereignApp):
                 return
 
             if path == "/api/continuity/run":
+                app.sync_local_dependencies()
                 deps = app.storage.list_dependencies()
-                if not deps:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "No dependencies registered yet. Add real dependencies in the Dependencies tab before running a simulation."})
-                    return
                 scenarios = app.storage.list_scenarios()
                 req_id = payload.get("scenario_id")
-                scenario = next((s for s in scenarios if s["id"] == req_id), scenarios[0] if scenarios else None)
-                if not scenario:
-                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "No continuity scenarios found."})
-                    return
-                result = app.reckoner.run_scenario(scenario, deps)
+                scenario = next((s for s in scenarios if s["id"] == req_id), scenarios[0] if scenarios else {"id": None, "scenario_key": "ollama_runtime", "name": "Local Stack Check"})
+                result = app.reckoner.run_real_check(scenario, app.gateway, app.storage, deps)
                 self._send_json(HTTPStatus.OK, app.storage.record_continuity_run(result))
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
+
+        def _write_sse(self, event_name: str, data: dict[str, Any]) -> bool:
+            try:
+                frame = f"event: {event_name}\ndata: {json.dumps(data)}\n\n".encode("utf-8")
+                self.wfile.write(frame)
+                self.wfile.flush()
+                return True
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return False
+
+        def _handle_gateway_stream(self, payload: dict[str, Any]) -> None:
+            ctx, err = app.prepare_gateway_request(payload)
+            if err:
+                status, body = err
+                self._send_json(status, body)
+                return
+            assert ctx is not None
+
+            model = ctx["model"]
+            temperature = ctx["temperature"]
+            last_user = ctx["last_user"]
+            is_external = ctx["is_external"]
+            evaluation = ctx["evaluation"]
+            outbound_messages = ctx["outbound_messages"]
+
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+            # Emit trace steps 1-4 immediately so UI updates live before model responds.
+            step_events = [
+                {"index": 0, "step": "1 · Classified", "detail": evaluation.data_category, "state": "info"},
+                {"index": 1, "step": "2 · Protected", "detail": evaluation.protection_note, "state": "warn" if evaluation.masked_count else "ok"},
+                {
+                    "index": 2,
+                    "step": "3 · Policy Check",
+                    "detail": f"LOCAL_ONLY · {evaluation.decision} — {evaluation.enforcement_note}",
+                    "state": "bad" if evaluation.decision == "Blocked" else "warn" if evaluation.decision in ("Masked", "Monitored") else "ok",
+                },
+                {"index": 3, "step": "4 · Routed", "detail": evaluation.routing_label, "state": "bad" if evaluation.decision == "Blocked" else "ok"},
+            ]
+            for ev in step_events:
+                if not self._write_sse("trace_step", ev):
+                    return
+
+            if evaluation.decision == "Blocked":
+                blocked_text = (
+                    f"**Blocked by Policy** — classified as **{evaluation.data_category}** "
+                    f"and prevented from routing to external model `{model}`."
+                )
+                audit = app.storage.record_audit_log({
+                    "model_name": model,
+                    "data_category": evaluation.data_category,
+                    "protection_note": evaluation.protection_note,
+                    "policy_decision": "Blocked",
+                    "routing_label": evaluation.routing_label,
+                    "sovereign": True,
+                    "latency_ms": 1,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "prompt_preview": last_user[:100],
+                })
+                short_hash = app._short_hash(audit["id"], model, last_user)
+                self._write_sse("token", {"text": blocked_text})
+                self._write_sse("done", {
+                    "model": model,
+                    "blocked": True,
+                    "short_hash": short_hash,
+                    "ttft_ms": 1,
+                    "trace": app._build_trace(evaluation, model, 1, audit["id"], 0, 0, True),
+                })
+                return
+
+            if is_external:
+                self._write_sse("error", {
+                    "error": f"Model `{model}` is marked external and no external API provider is configured (Sovereign/no-cloud mode).",
+                    "trace": app._build_trace(evaluation, model, 0, None, 0, 0, True),
+                })
+                return
+
+            started = time.perf_counter()
+            ttft_ms: int | None = None
+            full_chunks: list[str] = []
+            final_meta = {"latency_ms": 0, "prompt_tokens": 0, "completion_tokens": 0}
+
+            for chunk in app.gateway.chat_stream(model=model, messages=outbound_messages, temperature=temperature):
+                ctype = chunk.get("type")
+                if ctype == "token":
+                    if ttft_ms is None:
+                        ttft_ms = int((time.perf_counter() - started) * 1000)
+                    text = str(chunk.get("text") or "")
+                    full_chunks.append(text)
+                    if not self._write_sse("token", {"text": text, "ttft_ms": ttft_ms}):
+                        return
+                elif ctype == "error":
+                    self._write_sse("error", {
+                        "error": str(chunk.get("error") or "Stream error"),
+                        "trace": app._build_trace(evaluation, model, int(chunk.get("latency_ms") or 0), None, 0, 0, False),
+                    })
+                    return
+                elif ctype == "done":
+                    final_meta = chunk
+
+            latency_ms = int(final_meta.get("latency_ms") or int((time.perf_counter() - started) * 1000))
+            prompt_tokens = int(final_meta.get("prompt_tokens") or 0)
+            completion_tokens = int(final_meta.get("completion_tokens") or 0)
+
+            audit = app.storage.record_audit_log({
+                "model_name": model,
+                "data_category": evaluation.data_category,
+                "protection_note": evaluation.protection_note,
+                "policy_decision": evaluation.decision,
+                "routing_label": evaluation.routing_label,
+                "sovereign": True,
+                "latency_ms": latency_ms,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "prompt_preview": evaluation.protected_prompt[:100],
+            })
+            short_hash = app._short_hash(audit["id"], model, evaluation.protected_prompt)
+            trace = app._build_trace(evaluation, model, latency_ms, audit["id"], prompt_tokens, completion_tokens, False)
+            self._write_sse("trace_step", {
+                "index": 4,
+                "step": "5 · Logged",
+                "detail": f"#{audit['id']} · {short_hash} saved to SQLite",
+                "state": "ok",
+            })
+            self._write_sse("done", {
+                "model": model,
+                "blocked": False,
+                "short_hash": short_hash,
+                "ttft_ms": ttft_ms if ttft_ms is not None else latency_ms,
+                "trace": trace,
+            })
 
         def do_DELETE(self) -> None:
             path = urlparse(self.path).path
@@ -686,6 +867,8 @@ def main() -> None:
     args = parser.parse_args()
 
     app = ChimeraSovereignApp()
+    ThreadingHTTPServer.allow_reuse_address = True
+    ThreadingHTTPServer.daemon_threads = True
     server = ThreadingHTTPServer((args.host, args.port), make_handler(app))
     print(f"Chimera Sovereign AI running at http://{args.host}:{args.port}", flush=True)
     print(f"Ollama target: {app.gateway.base_host} | Database: {app.storage.db_path}", flush=True)

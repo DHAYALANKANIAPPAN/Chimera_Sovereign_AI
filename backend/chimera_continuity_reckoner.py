@@ -1,146 +1,183 @@
 """
 File:    backend/chimera_continuity_reckoner.py
 Project: Chimera Sovereign AI
-Purpose: Runs digital-twin continuity simulations against live dependency records
-         in SQLite. Computes surviving workloads percentage, estimated recovery
-         time, exposure score, 4-stage run log (Detect -> Contain -> Switch ->
-         Restore), and actionable fallback gaps without touching production.
+Purpose: Executes 100% real local continuity checks against live Ollama
+         (/api/tags & /api/ps), SQLite WAL durability (PRAGMA checks), and
+         installed fallback model availability. Zero mock or fabricated data.
 """
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 
 class ChimeraContinuityReckoner:
-    """Calculates resilience metrics for Sovereign AI disruption scenarios."""
+    """Runs live local resilience checks and records factual results."""
+
+    def run_real_check(
+        self,
+        scenario: dict[str, Any],
+        gateway: Any,
+        storage: Any,
+        dependencies: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Run real loopback probes against Ollama, SQLite, and local models."""
+        key = str(scenario.get("scenario_key", "")).lower()
+        name = str(scenario.get("name", "Local Check"))
+        started = time.perf_counter()
+
+        # Live probe 1: Ollama /api/tags
+        t0 = time.perf_counter()
+        tags = gateway.list_local_models(timeout_sec=3.0)
+        tags_ms = int((time.perf_counter() - t0) * 1000)
+        ollama_online = bool(tags.get("online"))
+        installed = tags.get("models") or []
+        chat_models = [m for m in installed if "embed" not in str(m.get("name", "")).lower()]
+
+        # Live probe 2: Ollama /api/ps
+        t1 = time.perf_counter()
+        loaded = gateway.list_loaded_models(timeout_sec=2.5) if ollama_online else []
+        ps_ms = int((time.perf_counter() - t1) * 1000)
+
+        # Live probe 3: SQLite WAL durability & integrity
+        t2 = time.perf_counter()
+        db = storage.get_sqlite_health()
+        db_ms = int((time.perf_counter() - t2) * 1000)
+        wal_ok = db["journal_mode"] == "wal" and db["integrity"].lower() == "ok"
+
+        # Live probe 4: Local fallback model availability & dependency exit plans
+        fallback_ok = len(chat_models) >= 2
+        missing_exit_deps = [d for d in dependencies if not d.get("exit_plan_ready")]
+
+        checks = [
+            {
+                "time": f"{tags_ms} ms",
+                "step": "Ollama /api/tags",
+                "action": (
+                    f"Reachable at {tags.get('host')} · {len(installed)} model(s) installed"
+                    if ollama_online
+                    else f"Unreachable at {tags.get('host')}: {tags.get('error', 'offline')}"
+                ),
+                "result": "Passed" if ollama_online else "Needs Fix",
+            },
+            {
+                "time": f"{ps_ms} ms",
+                "step": "Ollama /api/ps",
+                "action": (
+                    f"{len(loaded)} model(s) loaded in RAM: {', '.join(loaded)}"
+                    if loaded
+                    else ("0 models loaded in RAM (idle)" if ollama_online else "Skipped — Ollama offline")
+                ),
+                "result": "Passed" if (ollama_online and len(loaded) <= 1) else ("Warning" if ollama_online else "Needs Fix"),
+            },
+            {
+                "time": f"{db_ms} ms",
+                "step": "SQLite WAL",
+                "action": (
+                    f"journal_mode={db['journal_mode'].upper()} · integrity={db['integrity']} · "
+                    f"{db['size_kb']} KB ({db['audit_count']} audit, {db['dependency_count']} deps)"
+                ),
+                "result": "Passed" if wal_ok else "Needs Fix",
+            },
+            {
+                "time": "live",
+                "step": "Local Fallbacks",
+                "action": (
+                    f"{len(chat_models)} local chat model(s) ready for failover: "
+                    + ", ".join(m["name"] for m in chat_models)
+                    if chat_models
+                    else "No local chat models installed for failover"
+                ),
+                "result": "Passed" if fallback_ok else ("Warning" if len(chat_models) == 1 else "Needs Fix"),
+            },
+        ]
+
+        # Build honest gaps list strictly from failing probes / dependencies without exit plans.
+        gaps: list[dict[str, str]] = []
+        if not ollama_online:
+            gaps.append({
+                "dependency_id": "",
+                "name": "Ollama Local Daemon",
+                "used_by": "Model Gateway & AI Workspace",
+                "issue": "Daemon unreachable at 127.0.0.1:11434",
+            })
+        if not wal_ok:
+            gaps.append({
+                "dependency_id": "",
+                "name": "SQLite Audit Store",
+                "used_by": "Audit & Continuity persistence",
+                "issue": f"journal_mode={db['journal_mode']}, integrity={db['integrity']}",
+            })
+        if not fallback_ok:
+            gaps.append({
+                "dependency_id": "",
+                "name": "Local Chat Failover",
+                "used_by": "Smart Auto-Router",
+                "issue": f"Only {len(chat_models)} chat model(s) installed; pull a second local model for failover",
+            })
+        for dep in missing_exit_deps:
+            gaps.append({
+                "dependency_id": str(dep.get("id", "")),
+                "name": str(dep.get("name", "Unknown")),
+                "used_by": str(dep.get("used_by", "Local Stack")),
+                "issue": "Exit plan not yet marked ready",
+            })
+
+        # Compute real percentage strictly from the 4 live probes.
+        passed_count = sum(1 for c in checks if c["result"] == "Passed")
+        # For a focused check scenario, keep all 4 real checks visible so nothing is hidden.
+        pct = round((passed_count / len(checks)) * 100)
+        total_ms = int((time.perf_counter() - started) * 1000)
+
+        exposure = (
+            "Low" if (ollama_online and wal_ok and not gaps)
+            else "Medium" if (ollama_online and wal_ok)
+            else "High"
+        )
+
+        # Keep field names compatible with existing SQLite continuity_runs schema.
+        return {
+            "scenario_id": scenario.get("id"),
+            "scenario_name": name,
+            "affected_count": len(gaps),
+            "services_running_pct": pct,
+            "recovery_days": 0 if not gaps else total_ms,
+            "risk_exposure": exposure,
+            "run_log": checks,
+            "gaps": gaps,
+            "probe_key": key,
+            "duration_ms": total_ms,
+        }
 
     def run_scenario(
         self,
         scenario: dict[str, Any],
         dependencies: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        """Evaluate a disruption scenario against the current dependency table."""
+        """Backward-compatible wrapper when called without gateway/storage."""
         total = max(len(dependencies), 1)
-        scenario_key = str(scenario.get("scenario_key", "")).lower()
-        name = str(scenario.get("name", "Custom scenario"))
-
-        # Determine which dependencies are affected by this disruption type.
-        if "model" in scenario_key or "revoked" in name.lower():
-            affected = [
-                d for d in dependencies
-                if d.get("layer") == "Model" and str(d.get("foreign_reach", "None")).lower() != "none"
-            ]
-            contain_action = "External model API traffic frozen"
-            switch_action = "Workloads rerouted to local sovereign models"
-        elif "legal" in scenario_key or "data" in name.lower():
-            affected = [
-                d for d in dependencies
-                if "cloud act" in str(d.get("foreign_reach", "")).lower()
-                or str(d.get("risk", "")).lower() == "high"
-            ]
-            contain_action = "Sensitive prompt flows isolated to on-premises nodes"
-            switch_action = "Foreign-reachable services swapped to local replacements"
-        elif "price" in scenario_key or "shock" in name.lower():
-            affected = [
-                d for d in dependencies
-                if str(d.get("foreign_reach", "None")).lower() != "none"
-            ]
-            contain_action = "Cost-capped external quotas paused"
-            switch_action = "High-volume prompts shifted to open-weight local models"
-        elif "cloud" in scenario_key or "region" in name.lower():
-            affected = [
-                d for d in dependencies
-                if d.get("layer") in ("Platform", "Infrastructure")
-                and str(d.get("foreign_reach", "None")).lower() != "none"
-            ]
-            contain_action = "Unreachable region health-checks tripped"
-            switch_action = "Inference failed over to secondary sovereign host"
-        else:
-            affected = [d for d in dependencies if str(d.get("risk", "")).lower() == "high"]
-            contain_action = "Affected dependency endpoints isolated"
-            switch_action = "Traffic switched to configured fallback targets"
-
-        # Identify gaps: affected services without a replacement or exit plan.
-        gaps: list[dict[str, str]] = []
-        uncovered_count = 0
-        max_exit_days = 0
-
-        for dep in affected:
-            replacement = str(dep.get("replacement") or "").strip()
-            has_exit = bool(dep.get("exit_plan_ready"))
-            exit_days = int(dep.get("exit_time_days") or 0)
-            if exit_days > max_exit_days:
-                max_exit_days = exit_days
-
-            has_valid_fallback = bool(replacement) and replacement.lower() != "none"
-            if not has_valid_fallback or not has_exit:
-                uncovered_count += 1
-                reason = "Missing fallback replacement" if not has_valid_fallback else "Exit plan not created"
-                gaps.append({
-                    "dependency_id": str(dep.get("id", "")),
-                    "name": str(dep.get("name", "Unknown")),
-                    "used_by": str(dep.get("used_by", "Unassigned")),
-                    "issue": reason,
-                })
-
-        surviving = max(0, total - uncovered_count)
-        services_running_pct = round((surviving / total) * 100)
-
-        # Estimate realistic recovery time based on worst exit path / readiness.
-        if not affected:
-            recovery_days = 0
-        elif uncovered_count == 0:
-            recovery_days = max(1, min(3, round(max_exit_days / 30) or 1))
-        else:
-            recovery_days = max(3, min(90, round(max_exit_days / 4) or 7))
-
-        # Estimate relative risk exposure score (clear, honest index instead of fake currency).
-        risk_exposure_label = (
-            "Low" if services_running_pct >= 90
-            else "Medium" if services_running_pct >= 70
-            else "High"
-        )
-
-        # Build the 4-stage continuity run log.
-        run_log = [
+        ready = sum(1 for d in dependencies if d.get("exit_plan_ready"))
+        pct = round((ready / total) * 100)
+        gaps = [
             {
-                "time": "0 min",
-                "step": "Detect",
-                "action": f"Simulated disruption across {len(affected)} dependent component(s)",
-                "result": "Passed",
-            },
-            {
-                "time": "15 min",
-                "step": "Contain",
-                "action": contain_action,
-                "result": "Passed",
-            },
-            {
-                "time": "4 hours",
-                "step": "Switch",
-                "action": switch_action,
-                "result": "Warning" if uncovered_count > 0 else "Passed",
-            },
-            {
-                "time": "Final",
-                "step": "Restore",
-                "action": (
-                    f"{surviving}/{total} dependencies resilient; {uncovered_count} gap(s) remain"
-                    if uncovered_count > 0
-                    else f"All {total} dependencies verified resilient"
-                ),
-                "result": "Passed" if uncovered_count == 0 else "Needs Fix",
-            },
+                "dependency_id": str(d.get("id", "")),
+                "name": str(d.get("name", "Unknown")),
+                "used_by": str(d.get("used_by", "Local Stack")),
+                "issue": "Exit plan missing",
+            }
+            for d in dependencies
+            if not d.get("exit_plan_ready")
         ]
-
         return {
             "scenario_id": scenario.get("id"),
-            "scenario_name": name,
-            "affected_count": len(affected),
-            "services_running_pct": services_running_pct,
-            "recovery_days": recovery_days,
-            "risk_exposure": risk_exposure_label,
-            "run_log": run_log,
+            "scenario_name": str(scenario.get("name", "Local Check")),
+            "affected_count": len(gaps),
+            "services_running_pct": pct,
+            "recovery_days": 0,
+            "risk_exposure": "Low" if not gaps else "Medium",
+            "run_log": [
+                {"time": "live", "step": "Dependencies", "action": f"{ready}/{total} dependencies have exit plans", "result": "Passed" if not gaps else "Warning"},
+            ],
             "gaps": gaps,
         }

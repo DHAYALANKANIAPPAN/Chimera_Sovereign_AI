@@ -101,6 +101,98 @@
       }
       return out.join('');
     }
+
+    _appendInline(parent, rawText) {
+      const text = String(rawText ?? '');
+      const pattern = /(`[^`\n]+`|\*\*[^*]+\*\*|\*[^*\n]+\*)/g;
+      let lastIdx = 0;
+      let match;
+      while ((match = pattern.exec(text)) !== null) {
+        if (match.index > lastIdx) {
+          parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+        }
+        const token = match[0];
+        if (token.startsWith('`') && token.endsWith('`')) {
+          const code = document.createElement('code');
+          code.className = 'inline-code';
+          code.textContent = token.slice(1, -1);
+          parent.appendChild(code);
+        } else if (token.startsWith('**') && token.endsWith('**')) {
+          const strong = document.createElement('strong');
+          strong.textContent = token.slice(2, -2);
+          parent.appendChild(strong);
+        } else if (token.startsWith('*') && token.endsWith('*')) {
+          const em = document.createElement('em');
+          em.textContent = token.slice(1, -1);
+          parent.appendChild(em);
+        }
+        lastIdx = match.index + token.length;
+      }
+      if (lastIdx < text.length) {
+        parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+      }
+    }
+
+    renderToElement(markdown, container) {
+      container.replaceChildren();
+      const normalized = String(markdown || '').replaceAll('\r\n', '\n');
+      const parts = normalized.split(/```/);
+
+      for (let i = 0; i < parts.length; i += 1) {
+        if (i % 2 === 1) {
+          const nl = parts[i].indexOf('\n');
+          const lang = (nl >= 0 ? parts[i].slice(0, nl).trim() : 'text') || 'text';
+          const codeStr = (nl >= 0 ? parts[i].slice(nl + 1) : parts[i]).replace(/\n$/, '');
+
+          const block = document.createElement('div');
+          block.className = 'code-block';
+
+          const head = document.createElement('div');
+          head.className = 'code-head';
+          const langSpan = document.createElement('span');
+          langSpan.textContent = lang;
+          const copyBtn = document.createElement('button');
+          copyBtn.className = 'btn-ghost btn-sm';
+          copyBtn.style.color = '#e5e7eb';
+          copyBtn.dataset.copyCode = '1';
+          copyBtn.type = 'button';
+          copyBtn.textContent = 'Copy';
+          head.append(langSpan, copyBtn);
+
+          const pre = document.createElement('pre');
+          const codeEl = document.createElement('code');
+          codeEl.textContent = codeStr;
+          pre.appendChild(codeEl);
+
+          block.append(head, pre);
+          container.appendChild(block);
+          continue;
+        }
+
+        let listEl = null;
+        for (const line of parts[i].split('\n')) {
+          const t = line.trim();
+          if (!t) {
+            listEl = null;
+            continue;
+          }
+          if (t.startsWith('- ') || t.startsWith('* ')) {
+            if (!listEl) {
+              listEl = document.createElement('ul');
+              container.appendChild(listEl);
+            }
+            const li = document.createElement('li');
+            this._appendInline(li, t.slice(2));
+            listEl.appendChild(li);
+          } else {
+            listEl = null;
+            const p = document.createElement('p');
+            this._appendInline(p, t);
+            container.appendChild(p);
+          }
+        }
+      }
+    }
   }
 
   /* ------------------------------------------------------------------------
@@ -319,7 +411,50 @@
     getModels() { return this.request('/api/models'); }
     loadModelInRam(model) { return this.request('/api/models/load', { method: 'POST', body: JSON.stringify({ model }) }); }
     registerModel(payload) { return this.request('/api/models', { method: 'POST', body: JSON.stringify(payload) }); }
-    chatGateway(payload) { return this.request('/api/gateway/chat', { method: 'POST', body: JSON.stringify(payload) }); }
+    chatGateway(payload, signal) { return this.request('/api/gateway/chat', { method: 'POST', body: JSON.stringify(payload), signal }); }
+
+    async streamGateway(payload, { signal, onEvent } = {}) {
+      const resp = await fetch('/api/gateway/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal,
+      });
+      if (!resp.ok) {
+        let errMsg = `HTTP ${resp.status}`;
+        try {
+          const data = await resp.json();
+          if (data?.error) errMsg = data.error;
+        } catch {}
+        throw new Error(errMsg);
+      }
+      if (!resp.body) throw new Error('Streaming body unavailable.');
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replaceAll('\r\n', '\n');
+        let sep;
+        while ((sep = buffer.indexOf('\n\n')) !== -1) {
+          const frame = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          let eventName = 'message';
+          const dataLines = [];
+          for (const line of frame.split('\n')) {
+            if (line.startsWith('event:')) eventName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+          }
+          if (!dataLines.length) continue;
+          try {
+            const parsed = JSON.parse(dataLines.join('\n'));
+            if (onEvent) onEvent(eventName, parsed);
+          } catch {}
+        }
+      }
+    }
     getDependencies(layer = 'All') { return this.request(`/api/dependencies?layer=${encodeURIComponent(layer)}`); }
     addDependency(payload) { return this.request('/api/dependencies', { method: 'POST', body: JSON.stringify(payload) }); }
     markExitPlan(id, note) { return this.request(`/api/dependencies/${id}/exit-plan`, { method: 'POST', body: JSON.stringify({ note }) }); }
@@ -399,12 +534,13 @@
         sidebarCloseBtn: document.getElementById('sidebarCloseBtn'),
         mobileBackdrop: document.getElementById('mobileBackdrop'),
         mobileMenuBtn: document.getElementById('mobileMenuBtn'),
+        sidebarNavList: document.getElementById('sidebarNavList'),
+        navActivePill: document.getElementById('navActivePill'),
         navItems: document.querySelectorAll('.nav-item'),
         topbarTitle: document.getElementById('topbarTitle'),
         topbarSub: document.getElementById('topbarSub'),
         topbarActionBtn: document.getElementById('topbarActionBtn'),
         globalSearch: document.getElementById('globalSearch'),
-        refreshBtn: document.getElementById('refreshBtn'),
         contentArea: document.getElementById('contentArea'),
         openSettingsBtn: document.getElementById('openSettingsBtn'),
         snowToggleBtn: document.getElementById('snowToggleBtn'),
@@ -420,24 +556,35 @@
           continuity: document.getElementById('view-continuity'),
         },
 
-        // Dashboard
+        // Dashboard (Executive Summary)
+        kpiRequests: document.getElementById('kpiRequests'),
+        kpiRequestsNote: document.getElementById('kpiRequestsNote'),
+        kpiAvgLatency: document.getElementById('kpiAvgLatency'),
+        kpiLatencyNote: document.getElementById('kpiLatencyNote'),
+        kpiMasked: document.getElementById('kpiMasked'),
+        kpiMaskedNote: document.getElementById('kpiMaskedNote'),
+        kpiBlocked: document.getElementById('kpiBlocked'),
+        kpiBlockedNote: document.getElementById('kpiBlockedNote'),
+        dashOllamaDot: document.getElementById('dashOllamaDot'),
+        dashOllamaStatus: document.getElementById('dashOllamaStatus'),
+        dashLoadedModel: document.getElementById('dashLoadedModel'),
+        dashQueueState: document.getElementById('dashQueueState'),
         kpiScore: document.getElementById('kpiScore'),
         kpiScoreTotal: document.getElementById('kpiScoreTotal'),
-        kpiScoreNote: document.getElementById('kpiScoreNote'),
-        kpiRequests: document.getElementById('kpiRequests'),
-        kpiBlockedNote: document.getElementById('kpiBlockedNote'),
-        kpiSovereignPct: document.getElementById('kpiSovereignPct'),
-        kpiSovereignBar: document.getElementById('kpiSovereignBar'),
-        kpiExitReady: document.getElementById('kpiExitReady'),
-        kpiExitTotal: document.getElementById('kpiExitTotal'),
-        kpiExitGap: document.getElementById('kpiExitGap'),
+        dashChartSub: document.getElementById('dashChartSub'),
+        dashRangeSwitch: document.getElementById('dashRangeSwitch'),
+        dashRangePill: document.getElementById('dashRangePill'),
         trafficChart: document.getElementById('trafficChart'),
-        openAlertCount: document.getElementById('openAlertCount'),
-        alertsList: document.getElementById('alertsList'),
+        recentRequestsBody: document.getElementById('recentRequestsBody'),
         hostTelemetryBody: document.getElementById('hostTelemetryBody'),
         criticalServicesBody: document.getElementById('criticalServicesBody'),
 
-        // AI Workspace (History rail + Claude-style calm chat + attach + inline model + voice)
+        // AI Workspace (Collapsible left chat drawer + Claude-style calm chat + attach + segmented model switcher + voice)
+        wsLayout: document.getElementById('wsLayout'),
+        wsHistoryRail: document.getElementById('wsHistoryRail'),
+        wsHistoryToggleBtn: document.getElementById('wsHistoryToggleBtn'),
+        wsHistoryExpandBtn: document.getElementById('wsHistoryExpandBtn'),
+        wsHistorySearch: document.getElementById('wsHistorySearch'),
         wsHistoryList: document.getElementById('wsHistoryList'),
         wsMain: document.getElementById('wsMain'),
         wsClearBtn: document.getElementById('wsClearBtn'),
@@ -447,23 +594,30 @@
         wsInput: document.getElementById('wsInput'),
         wsFileInput: document.getElementById('wsFileInput'),
         wsAttachBtn: document.getElementById('wsAttachBtn'),
-        wsModelSelect: document.getElementById('wsModelSelect'),
+        wsModelDrop: document.getElementById('wsModelDrop'),
+        wsModelDropBtn: document.getElementById('wsModelDropBtn'),
+        wsModelDropLabel: document.getElementById('wsModelDropLabel'),
+        wsModelDropMenu: document.getElementById('wsModelDropMenu'),
+        wsModelDropPill: document.getElementById('wsModelDropPill'),
         wsVoiceBtn: document.getElementById('wsVoiceBtn'),
+        wsStopBtn: document.getElementById('wsStopBtn'),
         wsSendBtn: document.getElementById('wsSendBtn'),
 
         // Gateway (Governed Prompt Playground + Live 5-Step Request Trace)
         gwPresetGrid: document.getElementById('gwPresetGrid'),
         gwRouterSwitch: document.getElementById('gwRouterSwitch'),
+        gwRouterIndicator: document.getElementById('gwRouterIndicator'),
         gatewayModelSelect: document.getElementById('gatewayModelSelect'),
         gatewayActiveSubtitle: document.getElementById('gatewayActiveSubtitle'),
         clearChatBtn: document.getElementById('clearChatBtn'),
         chatThread: document.getElementById('chatThread'),
         gatewayForm: document.getElementById('gatewayForm'),
         gatewayInput: document.getElementById('gatewayInput'),
+        gatewayStopBtn: document.getElementById('gatewayStopBtn'),
         gatewaySendBtn: document.getElementById('gatewaySendBtn'),
+        gwMetricTtft: document.getElementById('gwMetricTtft'),
         gwMetricLatency: document.getElementById('gwMetricLatency'),
         gwMetricTokens: document.getElementById('gwMetricTokens'),
-        gwMetricModel: document.getElementById('gwMetricModel'),
         gwMetricCost: document.getElementById('gwMetricCost'),
         traceStatusPill: document.getElementById('traceStatusPill'),
         tracePanelBody: document.getElementById('tracePanelBody'),
@@ -513,6 +667,9 @@
         settingsForm: document.getElementById('settingsForm'),
         settingTemp: document.getElementById('settingTemp'),
         settingSystemPrompt: document.getElementById('settingSystemPrompt'),
+        deleteChatModal: document.getElementById('deleteChatModal'),
+        deleteChatDesc: document.getElementById('deleteChatDesc'),
+        confirmDeleteChatBtn: document.getElementById('confirmDeleteChatBtn'),
         toast: document.getElementById('toast'),
       };
     }
@@ -535,6 +692,55 @@
       this.el.contentArea.classList.toggle('gateway-mode', viewName === 'workspace');
       this.el.sidebar.classList.remove('open');
       this.el.mobileBackdrop.classList.remove('open');
+      requestAnimationFrame(() => {
+        this.syncNavPill();
+        if (viewName === 'dashboard') this.syncDashRangePill();
+        if (viewName === 'gateway') this.syncGwRouterPill();
+      });
+    }
+
+    syncNavPill() {
+      const list = this.el.sidebarNavList;
+      const pill = this.el.navActivePill;
+      if (!list || !pill) return;
+      const active = list.querySelector('.nav-item.active');
+      if (!active || active.offsetHeight === 0) return;
+      pill.style.height = `${active.offsetHeight}px`;
+      pill.style.transform = `translate3d(0, ${active.offsetTop}px, 0)`;
+      list.classList.add('pill-ready');
+    }
+
+    syncDashRangePill() {
+      const sw = this.el.dashRangeSwitch;
+      const pill = this.el.dashRangePill;
+      if (!sw || !pill) return;
+      const active = sw.querySelector('.dash-range-btn.active');
+      if (!active || active.offsetWidth === 0) return;
+      pill.style.width = `${active.offsetWidth}px`;
+      pill.style.transform = `translate3d(${active.offsetLeft}px, 0, 0)`;
+      sw.classList.add('pill-ready');
+    }
+
+    syncWsDropPill(targetEl = null) {
+      const menu = this.el.wsModelDropMenu;
+      const pill = this.el.wsModelDropPill;
+      if (!menu || !pill) return;
+      const btn = targetEl || menu.querySelector('.ws-model-opt.active') || menu.querySelector('.ws-model-opt');
+      if (!btn || btn.offsetHeight === 0) return;
+      pill.style.height = `${btn.offsetHeight}px`;
+      pill.style.transform = `translate3d(0, ${btn.offsetTop}px, 0)`;
+      menu.classList.add('pill-ready');
+    }
+
+    syncGwRouterPill() {
+      const sw = this.el.gwRouterSwitch;
+      const ind = this.el.gwRouterIndicator;
+      if (!sw || !ind) return;
+      const active = sw.querySelector('.gw-router-btn.active');
+      if (!active || active.offsetWidth === 0) return;
+      ind.style.width = `${active.offsetWidth}px`;
+      ind.style.transform = `translate3d(${active.offsetLeft}px, 0, 0)`;
+      sw.classList.add('pill-ready');
     }
 
     renderHealth() {
@@ -542,101 +748,294 @@
     }
 
     renderDashboard(data) {
-      const esc = (v) => this.elucidator.esc(v);
-      this.el.kpiScore.textContent = data.installed_count;
-      this.el.kpiScoreTotal.textContent = `/ ${data.models_txt_count}`;
-      const missingCount = (data.missing_models || []).length;
-      this.el.kpiScoreNote.textContent = missingCount > 0
-        ? `${missingCount} missing from models.txt`
-        : data.models_txt_count > 0 ? 'All models.txt entries installed' : 'No entries in models.txt';
-      this.el.kpiScoreNote.className = `kpi-note ${missingCount > 0 ? 'warn' : 'good'}`;
+      // Top 4 crisp KPI cards (100% real SQLite counts).
+      this.el.kpiRequests.textContent = String(data.total_requests ?? 0);
+      this.el.kpiRequestsNote.textContent = `${data.enforced_policies ?? 0}/${data.total_policies ?? 0} policies enforced`;
 
-      this.el.kpiRequests.textContent = data.total_requests;
-      this.el.kpiBlockedNote.textContent = `${data.blocked_requests} blocked · ${data.enforced_policies}/${data.total_policies} rules enforced`;
+      const avgMs = data.avg_latency_ms;
+      this.el.kpiAvgLatency.textContent = avgMs !== null && avgMs !== undefined
+        ? (avgMs >= 1000 ? `${(avgMs / 1000).toFixed(2)}s` : `${avgMs} ms`)
+        : '—';
+      this.el.kpiLatencyNote.textContent = avgMs ? 'Mean non-blocked local latency' : 'No completed requests yet';
 
-      if (data.sovereign_pct === null || data.sovereign_pct === undefined) {
-        this.el.kpiSovereignPct.textContent = '—';
-        this.el.kpiSovereignBar.style.width = '0%';
+      const maskedCount = Number(data.masked_requests || 0);
+      this.el.kpiMasked.textContent = String(maskedCount);
+      this.el.kpiMaskedNote.textContent = maskedCount ? 'PII redacted before send' : 'No PII masked yet';
+      this.el.kpiMaskedNote.className = `kpi-note ${maskedCount ? 'warn' : ''}`;
+
+      const blockedCount = Number(data.blocked_requests || 0);
+      this.el.kpiBlocked.textContent = String(blockedCount);
+      this.el.kpiBlockedNote.textContent = blockedCount ? 'Blocked by active policy' : '0 policy blocks';
+      this.el.kpiBlockedNote.className = `kpi-note ${blockedCount ? 'warn' : 'good'}`;
+
+      // Live status strip.
+      const online = Boolean(data.ollama_online);
+      this.el.dashOllamaDot.className = `status-dot ${online ? 'online' : 'offline'}`;
+      this.el.dashOllamaStatus.textContent = online ? 'Ollama: Online' : 'Ollama: Offline';
+      const loaded = data.loaded_models || [];
+      this.el.dashLoadedModel.textContent = loaded.length ? loaded.join(', ') : 'Idle';
+      this.el.dashQueueState.textContent = 'Idle';
+      this.el.kpiScore.textContent = String(data.installed_count ?? 0);
+      this.el.kpiScoreTotal.textContent = `/ ${data.models_txt_count ?? 0}`;
+
+      // Grouped time-series activity bar chart (Today | 7 Days | 30 Days).
+      this.renderActivityChart(data.activity_events || [], this.dashRange || '7d');
+
+      // Recent Requests table directly below the chart.
+      const reqBody = this.el.recentRequestsBody;
+      reqBody.replaceChildren();
+      const recent = data.recent_requests || [];
+      if (!recent.length) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 5;
+        td.style.textAlign = 'center';
+        td.style.color = 'var(--ink-3)';
+        td.textContent = 'No requests recorded yet.';
+        tr.appendChild(td);
+        reqBody.appendChild(tr);
       } else {
-        this.el.kpiSovereignPct.textContent = `${data.sovereign_pct}%`;
-        this.el.kpiSovereignBar.style.width = `${data.sovereign_pct}%`;
+        for (const r of recent) {
+          const tr = document.createElement('tr');
+
+          const tdTime = document.createElement('td');
+          tdTime.textContent = String(r.timestamp || '').replace('T', ' ').slice(0, 19);
+
+          const tdModel = document.createElement('td');
+          const mc = document.createElement('code');
+          mc.textContent = r.model_name || '—';
+          tdModel.appendChild(mc);
+
+          const tdCat = document.createElement('td');
+          tdCat.textContent = r.data_category || 'General';
+
+          const tdAct = document.createElement('td');
+          const dec = r.policy_decision || 'Allowed';
+          const pill = document.createElement('span');
+          pill.className = `pill ${dec === 'Blocked' ? 'danger' : (dec === 'Masked' || dec === 'Monitored') ? 'warn' : 'sov'}`;
+          pill.textContent = dec;
+          tdAct.appendChild(pill);
+
+          const tdLat = document.createElement('td');
+          const lc = document.createElement('code');
+          const lms = Number(r.latency_ms || 0);
+          lc.textContent = lms >= 1000 ? `${(lms / 1000).toFixed(2)}s` : `${lms} ms`;
+          tdLat.appendChild(lc);
+
+          tr.append(tdTime, tdModel, tdCat, tdAct, tdLat);
+          reqBody.appendChild(tr);
+        }
       }
 
-      this.el.kpiExitReady.textContent = data.exit_ready_count;
-      this.el.kpiExitTotal.textContent = `/ ${data.total_dependencies}`;
-      if (data.total_dependencies === 0) {
-        this.el.kpiExitGap.textContent = 'No dependencies added yet';
-        this.el.kpiExitGap.className = 'kpi-note';
-      } else {
-        const gap = data.total_dependencies - data.exit_ready_count;
-        this.el.kpiExitGap.textContent = gap > 0 ? `${gap} missing exit plan` : 'All dependencies exit-ready';
-        this.el.kpiExitGap.className = `kpi-note ${gap > 0 ? 'warn' : 'good'}`;
-      }
-
-      // Traffic chart (strictly real logged requests)
-      const buckets = data.traffic_buckets || [];
-      if (!buckets.length) {
-        this.el.trafficChart.innerHTML = '<div style="grid-column:1 / -1;text-align:center;color:var(--ink-3);align-self:center;font-size:13px;">No requests logged yet. Send a message in Model Gateway to record real traffic.</div>';
-      } else {
-        const maxVal = Math.max(1, ...buckets.map((b) => b.sovereign + b.external));
-        this.el.trafficChart.innerHTML = buckets.map((b) => {
-          const total = b.sovereign + b.external;
-          const sovH = b.sovereign ? Math.max(6, Math.round((b.sovereign / maxVal) * 130)) : 0;
-          const extH = b.external ? Math.max(6, Math.round((b.external / maxVal) * 130)) : 0;
-          return (
-            '<div class="bar-col">' +
-              `<div class="bar-count">${total}</div>` +
-              '<div class="bar-stack">' +
-                `<div class="bar-seg-ext" style="height:${extH}px;" title="External/Blocked: ${b.external}"></div>` +
-                `<div class="bar-seg-sov" style="height:${sovH}px;" title="Sovereign: ${b.sovereign}"></div>` +
-              '</div>' +
-              `<div class="bar-label">${esc(b.label)}</div>` +
-            '</div>'
-          );
-        }).join('');
-      }
-
-      // Live real condition-based alerts
-      this.el.openAlertCount.textContent = `${data.open_alerts} open`;
-      this.el.alertsList.innerHTML = (data.alerts || []).map((a) => {
-        const sevClass = a.severity === 'High' ? 'danger' : a.severity === 'Medium' ? 'warn' : '';
-        return (
-          `<div class="alert-item${a.acknowledged ? ' acked' : ''}">` +
-            '<div>' +
-              `<div class="alert-title">${esc(a.title)}</div>` +
-              `<div class="alert-meta">${esc(a.category)} · ${esc(a.detail)} · <span class="pill ${sevClass}" style="padding:1px 7px;font-size:10px;">${esc(a.severity)}</span></div>` +
-            '</div>' +
-            (a.acknowledged
-              ? '<span class="pill sov">Acked</span>'
-              : `<button class="btn-secondary btn-sm" data-ack-alert="${esc(a.key)}" type="button">Acknowledge</button>`) +
-          '</div>'
-        );
-      }).join('') || '<div class="pill sov">No active alerts detected</div>';
-
-      // Compact Host Hardware Snapshot tiles on Dashboard
+      // Host Hardware Snapshot tiles at the bottom.
       const t = data.telemetry || {};
-      this.el.hostTelemetryBody.innerHTML = [
+      const hwBody = this.el.hostTelemetryBody;
+      hwBody.replaceChildren();
+      const hwItems = [
         ['CPU', `${(t.cpu_model || 'Unknown').replace('Intel(R) Core(TM) ', '').replace(' CPU', '')} (${t.cpu_threads || 0}T)`],
         ['RAM Free / Total', `${t.ram_available_gb ?? 0} GB / ${t.ram_total_gb ?? 0} GB`],
         ['Disk Free / Total', `${t.disk_free_gb ?? 0} GB / ${t.disk_total_gb ?? 0} GB`],
         ['Ollama Endpoint', (data.ollama_host || 'http://127.0.0.1:11434').replace('http://', '')],
-      ].map(([k, v]) => `<div class="hw-tile"><div class="hw-tile-label">${esc(k)}</div><div class="hw-tile-val">${esc(v)}</div></div>`).join('');
+      ];
+      for (const [k, v] of hwItems) {
+        const tile = document.createElement('div');
+        tile.className = 'hw-tile';
+        const kl = document.createElement('div');
+        kl.className = 'hw-tile-label';
+        kl.textContent = k;
+        const vl = document.createElement('div');
+        vl.className = 'hw-tile-val';
+        vl.textContent = v;
+        tile.append(kl, vl);
+        hwBody.appendChild(tile);
+      }
 
-      // Git sync pill placed cleanly inside Dependencies toolbar
+      // Git sync pill inside Dependencies toolbar.
       const hookOk = t.git_hooks_path === '.githooks';
       this.el.depGitSyncPill.className = `pill ${hookOk ? 'sov' : 'warn'}`;
       this.el.depGitSyncPill.textContent = `Git: ${t.git_branch || 'unknown'} · ${hookOk ? 'hook active' : 'hook off'}`;
 
-      // Measured model activity mini-rows inside Model Gateway right panel
+      // Measured model activity mini-rows inside Model Gateway right panel.
+      const actBody = this.el.criticalServicesBody;
+      actBody.replaceChildren();
       const activity = data.model_activity || [];
-      this.el.criticalServicesBody.innerHTML = activity.length
-        ? activity.map((m) => (
-            '<div class="gw-mini-row">' +
-              `<code style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.model_name)}</code>` +
-              `<span style="font-size:11px;color:var(--ink-2);white-space:nowrap;">${m.requests} req · ${m.avg_latency_ms !== null ? `${m.avg_latency_ms} ms` : '—'}</span>` +
-            '</div>'
-          )).join('')
-        : 'No requests logged yet.';
+      if (!activity.length) {
+        actBody.textContent = 'No requests logged yet.';
+      } else {
+        for (const m of activity) {
+          const row = document.createElement('div');
+          row.className = 'gw-mini-row';
+          const code = document.createElement('code');
+          code.style.fontSize = '11.5px';
+          code.style.overflow = 'hidden';
+          code.style.textOverflow = 'ellipsis';
+          code.style.whiteSpace = 'nowrap';
+          code.textContent = m.model_name;
+          const span = document.createElement('span');
+          span.style.fontSize = '11px';
+          span.style.color = 'var(--ink-2)';
+          span.style.whiteSpace = 'nowrap';
+          span.textContent = `${m.requests} req · ${m.avg_latency_ms !== null ? `${m.avg_latency_ms} ms` : '—'}`;
+          row.append(code, span);
+          actBody.appendChild(row);
+        }
+      }
+    }
+
+    renderActivityChart(events, range = '7d') {
+      this.dashRange = range;
+      const chart = this.el.trafficChart;
+      if (!chart) return;
+      chart.replaceChildren();
+
+      const subMap = {
+        today: 'Hourly served vs blocked requests for today',
+        '7d': 'Grouped served vs blocked requests over the last 7 days',
+        '30d': 'Daily served vs blocked requests over the last 30 days',
+      };
+      if (this.el.dashChartSub) {
+        this.el.dashChartSub.textContent = subMap[range] || subMap['7d'];
+      }
+      if (this.el.dashRangeSwitch) {
+        this.el.dashRangeSwitch.querySelectorAll('.dash-range-btn').forEach((b) => {
+          const active = b.dataset.range === range;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-selected', String(active));
+        });
+        requestAnimationFrame(() => this.syncDashRangePill());
+      }
+
+      const now = new Date();
+      const pad2 = (n) => String(n).padStart(2, '0');
+      const dayKey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const shortDate = (d) => `${months[d.getMonth()]} ${d.getDate()}`;
+
+      let buckets = [];
+      if (range === 'today') {
+        const todayStr = dayKey(now);
+        // 12 crisp 2-hour buckets across the day (00h..22h).
+        buckets = Array.from({ length: 12 }, (_, i) => {
+          const h = i * 2;
+          return {
+            key: h,
+            label: `${pad2(h)}:00`,
+            fullLabel: `${pad2(h)}:00–${pad2(h + 2)}:00`,
+            served: 0,
+            blocked: 0,
+            isToday: now.getHours() >= h && now.getHours() < h + 2,
+          };
+        });
+        for (const ev of events) {
+          const dt = new Date(ev.timestamp);
+          if (Number.isNaN(dt.getTime()) || dayKey(dt) !== todayStr) continue;
+          const idx = Math.min(11, Math.floor(dt.getHours() / 2));
+          if (ev.blocked) buckets[idx].blocked += 1;
+          else buckets[idx].served += 1;
+        }
+      } else {
+        const days = range === '30d' ? 30 : 7;
+        const map = new Map();
+        for (let i = days - 1; i >= 0; i -= 1) {
+          const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+          const k = dayKey(d);
+          const showLabel = days === 7 || i % 5 === 0 || i === 0;
+          const b = {
+            key: k,
+            label: showLabel ? shortDate(d) : '',
+            fullLabel: shortDate(d),
+            served: 0,
+            blocked: 0,
+            isToday: i === 0,
+          };
+          buckets.push(b);
+          map.set(k, b);
+        }
+        for (const ev of events) {
+          const dt = new Date(ev.timestamp);
+          if (Number.isNaN(dt.getTime())) continue;
+          const b = map.get(dayKey(dt));
+          if (!b) continue;
+          if (ev.blocked) b.blocked += 1;
+          else b.served += 1;
+        }
+      }
+
+      // Compute clean integer Y-axis ticks (0, 2, 4, 6...).
+      const rawMax = Math.max(0, ...buckets.map((b) => Math.max(b.served, b.blocked)));
+      let step = 2;
+      if (rawMax > 6 && rawMax <= 12) step = 3;
+      else if (rawMax > 12 && rawMax <= 20) step = 5;
+      else if (rawMax > 20) step = Math.ceil(rawMax / 4 / 5) * 5;
+      const yMax = Math.max(4, Math.ceil(Math.max(rawMax, 1) / step) * step);
+      const ticks = [];
+      for (let v = yMax; v >= 0; v -= step) ticks.push(v);
+
+      const yAxis = document.createElement('div');
+      yAxis.className = 'ts-y-axis';
+      for (const t of ticks) {
+        const span = document.createElement('span');
+        span.textContent = String(t);
+        yAxis.appendChild(span);
+      }
+
+      const plotArea = document.createElement('div');
+      plotArea.className = 'ts-plot-area';
+
+      const gridLayer = document.createElement('div');
+      gridLayer.className = 'ts-grid-layer';
+      for (let i = 0; i < ticks.length; i += 1) {
+        const line = document.createElement('div');
+        line.className = 'ts-grid-line';
+        gridLayer.appendChild(line);
+      }
+
+      const barsRow = document.createElement('div');
+      barsRow.className = 'ts-bars-row';
+      barsRow.style.gridTemplateColumns = `repeat(${buckets.length}, minmax(0, 1fr))`;
+
+      const barElements = [];
+      for (const b of buckets) {
+        const group = document.createElement('div');
+        group.className = `ts-group${b.isToday ? ' is-today' : ''}`;
+
+        const tooltip = document.createElement('div');
+        tooltip.className = 'ts-tooltip';
+        tooltip.textContent = `${b.fullLabel} · ${b.served} served · ${b.blocked} blocked`;
+
+        const pair = document.createElement('div');
+        pair.className = 'ts-pair';
+
+        const servedBar = document.createElement('div');
+        servedBar.className = `ts-bar served${b.served === 0 ? ' empty' : ''}`;
+        const servedPct = b.served > 0 ? Math.max(4, (b.served / yMax) * 100) : 0;
+
+        const blockedBar = document.createElement('div');
+        blockedBar.className = `ts-bar blocked${b.blocked === 0 ? ' empty' : ''}`;
+        const blockedPct = b.blocked > 0 ? Math.max(4, (b.blocked / yMax) * 100) : 0;
+
+        pair.append(servedBar, blockedBar);
+
+        const labelEl = document.createElement('div');
+        labelEl.className = 'ts-x-label';
+        labelEl.textContent = b.label;
+
+        group.append(tooltip, pair, labelEl);
+        barsRow.appendChild(group);
+
+        if (b.served > 0) barElements.push({ el: servedBar, pct: servedPct });
+        if (b.blocked > 0) barElements.push({ el: blockedBar, pct: blockedPct });
+      }
+
+      plotArea.append(gridLayer, barsRow);
+      chart.append(yAxis, plotArea);
+
+      // Animate bar heights smoothly on next frame.
+      requestAnimationFrame(() => {
+        for (const item of barElements) {
+          item.el.style.height = `${item.pct}%`;
+        }
+      });
     }
 
     _dedupeModels(models) {
@@ -649,25 +1048,87 @@
     }
 
     renderModels(models, activeModelName, query) {
-      const esc = (v) => this.elucidator.esc(v);
       const cleanModels = this._dedupeModels(models);
       const q = (query || '').trim().toLowerCase();
       const filtered = cleanModels.filter((m) => !q || m.name.toLowerCase().includes(q) || m.location.toLowerCase().includes(q));
       const list = filtered.length ? filtered : cleanModels;
 
-      const autoOptGw = `<option value="auto"${activeModelName === 'auto' ? ' selected' : ''}>Auto (Smart Router)</option>`;
-      this.el.gatewayModelSelect.innerHTML = autoOptGw + list.map((m) => {
+      // Model Gateway dropdown (safe DOM APIs, zero innerHTML).
+      const gwSelect = this.el.gatewayModelSelect;
+      gwSelect.replaceChildren();
+      const autoOptGw = document.createElement('option');
+      autoOptGw.value = 'auto';
+      autoOptGw.textContent = 'Auto (Smart Router)';
+      autoOptGw.selected = activeModelName === 'auto';
+      gwSelect.appendChild(autoOptGw);
+      for (const m of list) {
+        const opt = document.createElement('option');
+        opt.value = m.name;
         const meta = m.installed ? `${m.size_gb || 0} GB · ${m.loaded ? 'Loaded' : 'Installed'}` : 'Not pulled';
-        const sel = m.name === activeModelName ? ' selected' : '';
-        return `<option value="${esc(m.name)}"${sel}>${esc(m.name)} (${esc(meta)})</option>`;
-      }).join('');
+        opt.textContent = `${m.name} (${meta})`;
+        opt.selected = m.name === activeModelName;
+        gwSelect.appendChild(opt);
+      }
 
-      // Inline composer model selector inside AI Workspace (Claude-style compact label).
-      const autoOptWs = `<option value="auto"${activeModelName === 'auto' ? ' selected' : ''}>Auto · Smart</option>`;
-      this.el.wsModelSelect.innerHTML = autoOptWs + cleanModels.map((m) => {
-        const sel = m.name === activeModelName ? ' selected' : '';
-        return `<option value="${esc(m.name)}"${sel}>${esc(m.name)}</option>`;
-      }).join('');
+      // AI Workspace animated custom model dropdown (opens downward with short crisp tags).
+      const roleHints = {
+        'llama3.2:3b': 'Fast daily chat',
+        'qwen3.5:4b': 'Code & SQL',
+        'deepseek-r1:1.5b': 'Math & logic',
+        'mistral:7b': 'Detailed answers',
+      };
+      const chatModels = cleanModels.filter((m) => !/embed/i.test(m.name));
+      const dropMenu = this.el.wsModelDropMenu;
+      const dropLabel = this.el.wsModelDropLabel;
+      if (dropLabel) {
+        dropLabel.textContent = activeModelName === 'auto' ? 'Auto' : activeModelName;
+      }
+      if (dropMenu) {
+        const pill = this.el.wsModelDropPill;
+        dropMenu.replaceChildren();
+        if (pill) dropMenu.appendChild(pill);
+        const items = [
+          {
+            value: 'auto',
+            name: 'Auto (Smart Router)',
+            desc: 'Picks best model',
+          },
+          ...chatModels.map((m) => ({
+            value: m.name,
+            name: m.name,
+            desc: roleHints[m.name] || (m.installed ? 'Local model' : 'Not pulled yet'),
+          })),
+        ];
+        for (const item of items) {
+          const isActive = item.value === activeModelName;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute('role', 'option');
+          btn.setAttribute('aria-selected', String(isActive));
+          btn.className = `ws-model-opt${isActive ? ' active' : ''}`;
+          btn.dataset.wsModel = item.value;
+
+          const info = document.createElement('div');
+          info.className = 'ws-model-opt-info';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'ws-model-opt-name';
+          nameEl.textContent = item.name;
+          const descEl = document.createElement('span');
+          descEl.className = 'ws-model-opt-desc';
+          descEl.textContent = item.desc;
+          info.append(nameEl, descEl);
+
+          btn.appendChild(info);
+          if (isActive) {
+            const check = document.createElement('span');
+            check.className = 'ws-model-opt-check';
+            check.textContent = '✓';
+            btn.appendChild(check);
+          }
+          dropMenu.appendChild(btn);
+        }
+        requestAnimationFrame(() => this.syncWsDropPill());
+      }
 
       if (activeModelName === 'auto') {
         this.el.gatewayActiveSubtitle.className = 'pill sov';
@@ -740,31 +1201,72 @@
       )).join('') || '<tr><td colspan="4" style="text-align:center;color:var(--ink-3);">No auto-router rules configured.</td></tr>';
     }
 
-    renderWorkspaceHistory(sessions, activeSessionId) {
-      const esc = (v) => this.elucidator.esc(v);
-      if (!sessions.length) {
-        this.el.wsHistoryList.innerHTML = '<div class="card-sub" style="padding:8px 6px;">Your saved Workspace chats will appear here.</div>';
+    renderWorkspaceHistory(sessions, activeSessionId, query = '') {
+      const container = this.el.wsHistoryList;
+      container.replaceChildren();
+      const q = String(query || '').trim().toLowerCase();
+      const filtered = sessions.filter((s) => !q || String(s.title || '').toLowerCase().includes(q));
+      if (!filtered.length) {
+        const empty = document.createElement('div');
+        empty.className = 'card-sub';
+        empty.style.padding = '8px 6px';
+        empty.textContent = sessions.length ? 'No matching chats.' : 'Your saved Workspace chats will appear here.';
+        container.appendChild(empty);
         return;
       }
-      this.el.wsHistoryList.innerHTML = sessions.map((s) => (
-        `<div class="ws-history-item${s.id === activeSessionId ? ' active' : ''}" data-ws-session="${esc(s.id)}" role="button" tabindex="0">` +
-          `<span class="ws-history-title">${esc(s.title)}</span>` +
-          `<button class="ws-history-del" data-ws-del="${esc(s.id)}" type="button" title="Delete chat" aria-label="Delete chat">×</button>` +
-        '</div>'
-      )).join('');
+      for (const s of filtered) {
+        const row = document.createElement('div');
+        row.className = `ws-history-item${s.id === activeSessionId ? ' active' : ''}`;
+        row.dataset.wsSession = s.id;
+        row.setAttribute('role', 'button');
+        row.tabIndex = 0;
+
+        const title = document.createElement('span');
+        title.className = 'ws-history-title';
+        title.textContent = s.title;
+
+        const del = document.createElement('button');
+        del.className = 'ws-history-del';
+        del.dataset.wsDel = s.id;
+        del.type = 'button';
+        del.title = 'Delete chat';
+        del.setAttribute('aria-label', 'Delete chat');
+        del.textContent = '×';
+
+        row.append(title, del);
+        container.appendChild(row);
+      }
     }
 
     renderWorkspaceFiles(files) {
+      const container = this.el.wsFileChips;
+      container.replaceChildren();
       if (!files.length) {
-        this.el.wsFileChips.classList.add('hidden');
-        this.el.wsFileChips.innerHTML = '';
+        container.classList.add('hidden');
         return;
       }
-      const esc = (v) => this.elucidator.esc(v);
-      this.el.wsFileChips.classList.remove('hidden');
-      this.el.wsFileChips.innerHTML = files.map((f) => (
-        `<span class="ws-file-chip"><span>${esc(f.name)}</span><span style="color:var(--ink-3);font-weight:500;">${Math.max(1, Math.round(f.size / 1024))} KB</span><button type="button" data-remove-file="${esc(f.id)}" aria-label="Remove ${esc(f.name)}">×</button></span>`
-      )).join('');
+      container.classList.remove('hidden');
+      for (const f of files) {
+        const chip = document.createElement('span');
+        chip.className = 'ws-file-chip';
+
+        const nameEl = document.createElement('span');
+        nameEl.textContent = f.name;
+
+        const sizeEl = document.createElement('span');
+        sizeEl.style.color = 'var(--ink-3)';
+        sizeEl.style.fontWeight = '500';
+        sizeEl.textContent = `${Math.max(1, Math.round(f.size / 1024))} KB`;
+
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.dataset.removeFile = f.id;
+        rmBtn.setAttribute('aria-label', `Remove ${f.name}`);
+        rmBtn.textContent = '×';
+
+        chip.append(nameEl, sizeEl, rmBtn);
+        container.appendChild(chip);
+      }
     }
 
     _timeGreeting() {
@@ -774,61 +1276,121 @@
       return 'Evening';
     }
 
+    _createTypingDots() {
+      const wrap = document.createElement('div');
+      wrap.className = 'typing-dots';
+      for (let i = 0; i < 3; i += 1) wrap.appendChild(document.createElement('span'));
+      return wrap;
+    }
+
     renderWorkspaceChat(messages, activeModel, isBusy) {
       const isEmpty = !messages.length;
       this.el.wsMain.classList.toggle('is-empty', isEmpty);
+      const thread = this.el.wsChatThread;
+      thread.replaceChildren();
+
+      this.el.wsSendBtn.disabled = isBusy;
+      this.el.wsSendBtn.classList.toggle('hidden', isBusy);
+      this.el.wsStopBtn.classList.toggle('hidden', !isBusy);
 
       if (isEmpty) {
-        this.el.wsChatThread.innerHTML =
-          '<div class="ws-welcome">' +
-            `<div class="ws-greeting-row"><img src="${LOGO_SRC}" alt="Chimera logo" /><h2>${this._timeGreeting()}, Chimera</h2></div>` +
-          '</div>';
-        this.el.wsSendBtn.disabled = isBusy;
+        const welcome = document.createElement('div');
+        welcome.className = 'ws-welcome';
+        const row = document.createElement('div');
+        row.className = 'ws-greeting-row';
+        const img = document.createElement('img');
+        img.src = LOGO_SRC;
+        img.alt = 'Chimera logo';
+        const h2 = document.createElement('h2');
+        h2.textContent = `${this._timeGreeting()}, Chimera`;
+        row.append(img, h2);
+        welcome.appendChild(row);
+        thread.appendChild(welcome);
         return;
       }
 
-      const esc = (v) => this.elucidator.esc(v);
-      this.el.wsChatThread.innerHTML = messages.map((m) => {
-        if (m.role === 'user') {
-          return `<div class="msg-row user"><div class="msg-bubble-user">${esc(m.display || m.content)}</div></div>`;
-        }
-        const body = m.pending
-          ? '<div class="typing-dots"><span></span><span></span><span></span></div>'
-          : this.elucidator.render(m.content);
-        const badge = m.blocked ? '<span class="pill danger" style="font-size:10px;padding:1px 6px;">Blocked</span>' : '<span class="pill sov" style="font-size:10px;padding:1px 6px;">Local</span>';
-        return (
-          '<div class="msg-row">' +
-            `<div class="msg-avatar"><img src="${LOGO_SRC}" alt="" /></div>` +
-            '<div class="msg-bubble-ai">' +
-              `<div class="msg-meta"><strong>Chimera</strong><span>${esc(m.model || activeModel)}</span>${badge}${m.latency_ms ? `<span>${m.latency_ms} ms</span>` : ''}</div>` +
-              body +
-            '</div>' +
-          '</div>'
-        );
-      }).join('');
+      messages.forEach((m, idx) => {
+        const row = document.createElement('div');
+        row.className = m.role === 'user' ? 'msg-row user' : 'msg-row';
 
-      this.el.wsSendBtn.disabled = isBusy;
-      this.el.wsChatThread.scrollTop = this.el.wsChatThread.scrollHeight;
+        if (m.role === 'user') {
+          const bubble = document.createElement('div');
+          bubble.className = 'msg-bubble-user';
+          bubble.textContent = m.display || m.content;
+          row.appendChild(bubble);
+          thread.appendChild(row);
+          return;
+        }
+
+        // Clean minimal assistant response (no avatar, no Chimera/model/Local/ms header).
+        const bubble = document.createElement('div');
+        bubble.className = 'ws-reply-clean';
+
+        const bodyWrap = document.createElement('div');
+        if (m.pending) {
+          bodyWrap.appendChild(this._createTypingDots());
+        } else {
+          this.elucidator.renderToElement(m.content, bodyWrap);
+        }
+        bubble.appendChild(bodyWrap);
+
+        if (!m.pending && m.content) {
+          const actions = document.createElement('div');
+          actions.className = 'ws-reply-actions';
+
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'ws-action-btn';
+          copyBtn.dataset.wsCopy = String(idx);
+          copyBtn.textContent = 'Copy';
+
+          const regenBtn = document.createElement('button');
+          regenBtn.type = 'button';
+          regenBtn.className = 'ws-action-btn';
+          regenBtn.dataset.wsRegen = String(idx);
+          regenBtn.disabled = isBusy;
+          regenBtn.textContent = 'Regenerate';
+
+          actions.append(copyBtn, regenBtn);
+          bubble.appendChild(actions);
+        }
+
+        row.appendChild(bubble);
+        thread.appendChild(row);
+      });
+
+      thread.scrollTop = thread.scrollHeight;
     }
 
-    renderChat(messages, activeModel, isBusy, lastTrace) {
+    renderChat(messages, activeModel, isBusy, lastTrace, ttftMs = null) {
+      const container = this.el.chatThread;
+      container.replaceChildren();
+
+      this.el.gatewaySendBtn.disabled = isBusy;
+      this.el.gatewaySendBtn.textContent = isBusy ? 'Running…' : 'Send';
+      this.el.gatewayStopBtn.classList.toggle('hidden', !isBusy);
+
       if (!messages.length) {
-        this.el.chatThread.innerHTML =
-          '<div class="card-sub" style="font-family:var(--font-sans);">Click a preset above or write a prompt and press <strong>Send</strong> to see the governed response here.</div>';
-        this.el.gatewaySendBtn.disabled = isBusy;
-        this.el.gatewaySendBtn.textContent = isBusy ? 'Running…' : 'Send';
+        const empty = document.createElement('div');
+        empty.className = 'card-sub';
+        empty.appendChild(document.createTextNode('Click a preset above or write a prompt and press '));
+        const strong = document.createElement('strong');
+        strong.textContent = 'Send';
+        empty.append(strong, document.createTextNode(' to see the governed response here.'));
+        container.appendChild(empty);
+        this.el.gwMetricTtft.textContent = '—';
         this.el.gwMetricLatency.textContent = '—';
         this.el.gwMetricTokens.textContent = '—';
-        this.el.gwMetricModel.textContent = '—';
         this.el.gwMetricCost.textContent = '₹0.00';
         return;
       }
 
       const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
-      if (lastAssistant?.pending) {
-        this.el.chatThread.innerHTML = '<div class="typing-dots"><span></span><span></span><span></span></div>';
-      } else if (lastAssistant) {
-        this.el.chatThread.innerHTML = this.elucidator.render(lastAssistant.content);
+      if (lastAssistant?.pending && !lastAssistant.content) {
+        container.appendChild(this._createTypingDots());
+      } else if (lastAssistant && lastAssistant.content) {
+        this.elucidator.renderToElement(lastAssistant.content, container);
+        container.scrollTop = container.scrollHeight;
       }
 
       if (lastTrace) {
@@ -836,71 +1398,239 @@
         const pt = Number(lastTrace.prompt_tokens || 0);
         const ct = Number(lastTrace.completion_tokens || 0);
         const total = pt + ct;
-        this.el.gwMetricLatency.textContent = ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms} ms`;
+        const measuredTtft = ttftMs !== null ? ttftMs : ms;
+        this.el.gwMetricTtft.textContent = measuredTtft > 0 ? (measuredTtft >= 1000 ? `${(measuredTtft / 1000).toFixed(2)}s` : `${Math.round(measuredTtft)} ms`) : '—';
+        this.el.gwMetricLatency.textContent = ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms} ms`;
         this.el.gwMetricTokens.textContent = total ? `${total} (${pt}/${ct})` : '—';
-        this.el.gwMetricModel.textContent = lastAssistant?.model || activeModel || '—';
-        this.el.gwMetricCost.textContent = lastTrace.cost_label || '₹0.00';
-      } else if (lastAssistant && !lastAssistant.pending) {
-        this.el.gwMetricModel.textContent = lastAssistant.model || activeModel || '—';
+        this.el.gwMetricCost.textContent = '₹0.00';
+      } else if (isBusy) {
+        this.el.gwMetricTtft.textContent = ttftMs !== null ? (ttftMs >= 1000 ? `${(ttftMs / 1000).toFixed(2)}s` : `${Math.round(ttftMs)} ms`) : '…';
+        this.el.gwMetricLatency.textContent = '…';
       }
-
-      this.el.gatewaySendBtn.disabled = isBusy;
-      this.el.gatewaySendBtn.textContent = isBusy ? 'Running…' : 'Send';
     }
 
-    renderTrace(trace) {
-      if (!trace) return;
-      const esc = (v) => this.elucidator.esc(v);
-      const pillState = trace.steps?.some((s) => s.state === 'bad') ? 'danger' : trace.steps?.some((s) => s.state === 'warn') ? 'warn' : 'sov';
+    renderTraceStep(index, detail, state = 'ok') {
+      const cards = this.el.tracePanelBody?.querySelectorAll('.trace-step');
+      if (!cards || !cards[index]) return;
+      const badgeMap = { ok: 'Passed', warn: 'Action', bad: 'Blocked', info: 'Matched', running: 'Live', pending: 'Pending' };
+      const safeState = badgeMap[state] ? state : 'ok';
+      const card = cards[index];
+      card.className = `trace-step ${safeState}`;
+      const badge = card.querySelector('.trace-step-badge');
+      const det = card.querySelector('.trace-step-detail');
+      if (badge) badge.textContent = badgeMap[safeState];
+      if (det) det.textContent = detail || '—';
+    }
+
+    renderTracePending(isRunning = false) {
+      const defaults = [
+        { num: '1', title: 'Classified', detail: isRunning ? 'Analyzing prompt sensitivity…' : 'Waiting for request…' },
+        { num: '2', title: 'Protected', detail: isRunning ? 'Scanning for PII tokens…' : 'Waiting for request…' },
+        { num: '3', title: 'Policy Check', detail: isRunning ? 'Evaluating LOCAL_ONLY rules…' : 'Waiting for request…' },
+        { num: '4', title: 'Routed', detail: isRunning ? 'Selecting local Ollama model…' : 'Waiting for request…' },
+        { num: '5', title: 'Logged', detail: isRunning ? 'Awaiting SQLite audit commit…' : 'Waiting for request…' },
+      ];
+      this.el.traceStatusPill.className = `pill${isRunning ? ' warn' : ''}`;
+      this.el.traceStatusPill.textContent = isRunning ? 'Running…' : 'Pending';
+      const body = this.el.tracePanelBody;
+      body.replaceChildren();
+      for (const s of defaults) {
+        const card = document.createElement('div');
+        card.className = `trace-step ${isRunning ? 'running' : 'pending'}`;
+        const head = document.createElement('div');
+        head.className = 'trace-step-head';
+        const num = document.createElement('span');
+        num.className = 'trace-step-num';
+        num.textContent = s.num;
+        const title = document.createElement('span');
+        title.className = 'trace-step-title';
+        title.textContent = s.title;
+        const badge = document.createElement('span');
+        badge.className = 'trace-step-badge';
+        badge.textContent = isRunning ? 'Live' : 'Pending';
+        head.append(num, title, badge);
+        const detail = document.createElement('div');
+        detail.className = 'trace-step-detail';
+        detail.textContent = s.detail;
+        card.append(head, detail);
+        body.appendChild(card);
+      }
+    }
+
+    renderTrace(trace, shortHash = '') {
+      if (!trace || !Array.isArray(trace.steps)) {
+        this.renderTracePending(false);
+        return;
+      }
+      const labels = ['Classified', 'Protected', 'Policy Check', 'Routed', 'Logged'];
+      const badgeMap = { ok: 'Passed', warn: 'Action', bad: 'Blocked', info: 'Matched', pending: 'Pending' };
+      const pillState = trace.steps.some((s) => s.state === 'bad') ? 'danger' : trace.steps.some((s) => s.state === 'warn') ? 'warn' : 'sov';
       this.el.traceStatusPill.className = `pill ${pillState}`;
       this.el.traceStatusPill.textContent = pillState === 'danger' ? 'Blocked / Error' : pillState === 'warn' ? 'Masked / Monitored' : 'Passed';
 
-      this.el.tracePanelBody.innerHTML = (trace.steps || []).map((s) => (
-        `<div class="trace-step ${esc(s.state)}">` +
-          `<div class="trace-step-title">${esc(s.step)}</div>` +
-          `<div class="trace-step-detail">${esc(s.detail)}</div>` +
-        '</div>'
-      )).join('');
+      const body = this.el.tracePanelBody;
+      body.replaceChildren();
+      labels.forEach((label, idx) => {
+        const s = trace.steps[idx] || { detail: 'Pending', state: 'pending' };
+        const state = ['ok', 'warn', 'bad', 'info'].includes(s.state) ? s.state : 'pending';
+        const card = document.createElement('div');
+        card.className = `trace-step ${state}`;
+        const head = document.createElement('div');
+        head.className = 'trace-step-head';
+        const num = document.createElement('span');
+        num.className = 'trace-step-num';
+        num.textContent = String(idx + 1);
+        const title = document.createElement('span');
+        title.className = 'trace-step-title';
+        title.textContent = label;
+        const badge = document.createElement('span');
+        badge.className = 'trace-step-badge';
+        badge.textContent = badgeMap[state] || 'Done';
+        head.append(num, title, badge);
+        const detail = document.createElement('div');
+        detail.className = 'trace-step-detail';
+        let detailText = s.detail || '—';
+        if (idx === 4 && shortHash && trace.audit_id) {
+          detailText = `#${trace.audit_id} · ${shortHash} saved to SQLite`;
+        }
+        detail.textContent = detailText;
+        card.append(head, detail);
+        body.appendChild(card);
+      });
     }
 
     renderDependencies(deps, selectedId, query) {
-      const esc = (v) => this.elucidator.esc(v);
       const q = (query || '').trim().toLowerCase();
-      const filtered = deps.filter((d) => !q || d.name.toLowerCase().includes(q) || d.layer.toLowerCase().includes(q) || d.used_by.toLowerCase().includes(q));
+      const filtered = deps.filter((d) => !q || String(d.name || '').toLowerCase().includes(q) || String(d.layer || '').toLowerCase().includes(q) || String(d.used_by || '').toLowerCase().includes(q));
 
-      this.el.depsTableBody.innerHTML = filtered.map((d) => {
-        const riskCls = d.risk === 'High' ? 'danger' : d.risk === 'Medium' ? 'warn' : 'sov';
-        return (
-          `<tr class="clickable${d.id === selectedId ? ' selected' : ''}" data-dep-id="${d.id}">` +
-            `<td><strong>${esc(d.name)}</strong></td>` +
-            `<td>${esc(d.layer)}</td>` +
-            `<td>${esc(d.foreign_reach)}</td>` +
-            `<td>${esc(d.exit_time_days)} days</td>` +
-            `<td><span class="pill ${d.exit_plan_ready ? 'sov' : 'warn'}">${d.exit_plan_ready ? 'Ready' : 'Missing'}</span></td>` +
-            `<td><span class="pill ${riskCls}">● ${esc(d.risk)}</span></td>` +
-          '</tr>'
-        );
-      }).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--ink-3);">No matching dependencies.</td></tr>';
+      const tbody = this.el.depsTableBody;
+      tbody.replaceChildren();
+      if (!filtered.length) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 6;
+        td.style.textAlign = 'center';
+        td.style.color = 'var(--ink-3)';
+        td.textContent = 'No matching dependencies.';
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      } else {
+        for (const d of filtered) {
+          const riskCls = d.risk === 'High' ? 'danger' : d.risk === 'Medium' ? 'warn' : 'sov';
+          const tr = document.createElement('tr');
+          tr.className = `clickable${d.id === selectedId ? ' selected' : ''}`;
+          tr.dataset.depId = String(d.id);
 
+          const tdName = document.createElement('td');
+          const strong = document.createElement('strong');
+          strong.textContent = d.name;
+          tdName.appendChild(strong);
+
+          const tdLayer = document.createElement('td');
+          tdLayer.textContent = d.layer;
+
+          const tdReach = document.createElement('td');
+          tdReach.textContent = d.foreign_reach;
+
+          const tdExit = document.createElement('td');
+          tdExit.textContent = Number(d.exit_time_days) === 0 ? 'Instant' : `${d.exit_time_days} days`;
+
+          const tdPlan = document.createElement('td');
+          const planPill = document.createElement('span');
+          planPill.className = `pill ${d.exit_plan_ready ? 'sov' : 'warn'}`;
+          planPill.textContent = d.exit_plan_ready ? 'Ready' : 'Missing';
+          tdPlan.appendChild(planPill);
+
+          const tdRisk = document.createElement('td');
+          const riskPill = document.createElement('span');
+          riskPill.className = `pill ${riskCls}`;
+          riskPill.textContent = `● ${d.risk}`;
+          tdRisk.appendChild(riskPill);
+
+          tr.append(tdName, tdLayer, tdReach, tdExit, tdPlan, tdRisk);
+          tbody.appendChild(tr);
+        }
+      }
+
+      const detail = this.el.depDetailCard;
+      detail.replaceChildren();
       const sel = deps.find((d) => d.id === selectedId) || filtered[0];
       if (!sel) {
-        this.el.depDetailCard.innerHTML = '<div class="card-sub">Select a dependency to view details.</div>';
+        const empty = document.createElement('div');
+        empty.className = 'card-sub';
+        empty.textContent = 'Select a dependency to view details.';
+        detail.appendChild(empty);
         return;
       }
 
       const riskCls = sel.risk === 'High' ? 'danger' : sel.risk === 'Medium' ? 'warn' : 'sov';
-      this.el.depDetailCard.innerHTML =
-        `<div class="card-head"><div><div class="card-sub">${esc(sel.layer)}</div><h2 class="card-title" style="font-size:18px;">${esc(sel.name)}</h2></div><span class="pill ${riskCls}">${esc(sel.risk)} risk</span></div>` +
-        `<div class="detail-kv"><span class="detail-k">Used by</span><span class="detail-v">${esc(sel.used_by)}</span></div>` +
-        `<div class="detail-kv"><span class="detail-k">Replacement</span><span class="detail-v">${esc(sel.replacement)}</span></div>` +
-        `<div class="detail-kv"><span class="detail-k">Owner</span><span class="detail-v">${esc(sel.owner)}</span></div>` +
-        `<div class="detail-kv"><span class="detail-k">Exit plan</span><span class="detail-v">${sel.exit_plan_ready ? 'Verified' : 'Missing'}</span></div>` +
-        (sel.exit_plan_note ? `<p class="card-sub" style="margin-top:10px;">${esc(sel.exit_plan_note)}</p>` : '') +
-        '<div class="stack-actions">' +
-          `<button class="btn-primary" data-create-exit="${sel.id}" type="button">${sel.exit_plan_ready ? 'Update Exit Plan' : 'Create Exit Plan'}</button>` +
-          '<button class="btn-secondary" data-test-cutoff="1" type="button">Test This Cutoff</button>' +
-          `<button class="btn-danger btn-sm" data-delete-dep="${sel.id}" type="button">Delete Dependency</button>` +
-        '</div>';
+      const head = document.createElement('div');
+      head.className = 'card-head';
+      const headLeft = document.createElement('div');
+      const layerSub = document.createElement('div');
+      layerSub.className = 'card-sub';
+      layerSub.textContent = sel.layer;
+      const titleEl = document.createElement('h2');
+      titleEl.className = 'card-title';
+      titleEl.style.fontSize = '18px';
+      titleEl.textContent = sel.name;
+      headLeft.append(layerSub, titleEl);
+      const badge = document.createElement('span');
+      badge.className = `pill ${riskCls}`;
+      badge.textContent = `${sel.risk} risk`;
+      head.append(headLeft, badge);
+      detail.appendChild(head);
+
+      const kvPairs = [
+        ['Used by', sel.used_by],
+        ['Replacement', sel.replacement],
+        ['Owner', sel.owner],
+        ['Exit plan', sel.exit_plan_ready ? 'Verified' : 'Missing'],
+      ];
+      for (const [k, v] of kvPairs) {
+        const row = document.createElement('div');
+        row.className = 'detail-kv';
+        const ke = document.createElement('span');
+        ke.className = 'detail-k';
+        ke.textContent = k;
+        const ve = document.createElement('span');
+        ve.className = 'detail-v';
+        ve.textContent = v;
+        row.append(ke, ve);
+        detail.appendChild(row);
+      }
+
+      if (sel.exit_plan_note) {
+        const note = document.createElement('p');
+        note.className = 'card-sub';
+        note.style.marginTop = '10px';
+        note.textContent = sel.exit_plan_note;
+        detail.appendChild(note);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'stack-actions';
+
+      const exitBtn = document.createElement('button');
+      exitBtn.className = 'btn-primary';
+      exitBtn.dataset.createExit = String(sel.id);
+      exitBtn.type = 'button';
+      exitBtn.textContent = sel.exit_plan_ready ? 'Update Exit Plan' : 'Create Exit Plan';
+
+      const cutoffBtn = document.createElement('button');
+      cutoffBtn.className = 'btn-secondary';
+      cutoffBtn.dataset.testCutoff = '1';
+      cutoffBtn.type = 'button';
+      cutoffBtn.textContent = 'Test Cutoff';
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn-danger btn-sm';
+      delBtn.dataset.deleteDep = String(sel.id);
+      delBtn.type = 'button';
+      delBtn.textContent = 'Delete Dependency';
+
+      actions.append(exitBtn, cutoffBtn, delBtn);
+      detail.appendChild(actions);
     }
 
     renderPolicies(data, logs, query) {
@@ -948,13 +1678,25 @@
     }
 
     renderContinuity(scenarios, runs, activeScenarioId, activeResult) {
-      const esc = (v) => this.elucidator.esc(v);
-      this.el.scenarioList.innerHTML = scenarios.map((s) => (
-        `<button class="scenario-btn${s.id === activeScenarioId ? ' active' : ''}" data-scenario-id="${s.id}" type="button">` +
-          `<span class="scenario-name">${esc(s.name)}</span>` +
-          `<span class="scenario-desc">${esc(s.description)}</span>` +
-        '</button>'
-      )).join('');
+      const listEl = this.el.scenarioList;
+      listEl.replaceChildren();
+      for (const s of scenarios) {
+        const btn = document.createElement('button');
+        btn.className = `scenario-btn${s.id === activeScenarioId ? ' active' : ''}`;
+        btn.dataset.scenarioId = String(s.id);
+        btn.type = 'button';
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'scenario-name';
+        nameEl.textContent = s.name;
+
+        const descEl = document.createElement('span');
+        descEl.className = 'scenario-desc';
+        descEl.textContent = s.description;
+
+        btn.append(nameEl, descEl);
+        listEl.appendChild(btn);
+      }
 
       const active = scenarios.find((s) => s.id === activeScenarioId) || scenarios[0];
       if (active) {
@@ -962,45 +1704,117 @@
         this.el.activeScenarioDesc.textContent = active.description;
       }
 
+      const logBody = this.el.simRunLogBody;
+      const gapsEl = this.el.simGapsList;
+      logBody.replaceChildren();
+      gapsEl.replaceChildren();
+
       if (activeResult) {
+        const gapCount = (activeResult.gaps || []).length;
         this.el.simRunningPct.textContent = `${activeResult.services_running_pct}%`;
-        this.el.simRecovery.textContent = `${activeResult.recovery_days} day${activeResult.recovery_days === 1 ? '' : 's'}`;
-        this.el.simExposure.textContent = activeResult.risk_exposure;
+        this.el.simRecovery.textContent = String(gapCount);
+        this.el.simExposure.textContent = activeResult.risk_exposure === 'Low' ? 'Healthy' : activeResult.risk_exposure === 'Medium' ? 'Degraded' : 'Critical';
 
-        this.el.simRunLogBody.innerHTML = (activeResult.run_log || []).map((row) => {
+        for (const row of activeResult.run_log || []) {
           const cls = row.result === 'Passed' ? 'sov' : row.result === 'Warning' ? 'warn' : 'danger';
-          return (
-            '<tr>' +
-              `<td>${esc(row.time)}</td>` +
-              `<td><strong>${esc(row.step)}</strong></td>` +
-              `<td>${esc(row.action)}</td>` +
-              `<td><span class="pill ${cls}">● ${esc(row.result)}</span></td>` +
-            '</tr>'
-          );
-        }).join('');
+          const tr = document.createElement('tr');
+          const tdTime = document.createElement('td');
+          tdTime.textContent = row.time;
+          const tdStep = document.createElement('td');
+          const st = document.createElement('strong');
+          st.textContent = row.step;
+          tdStep.appendChild(st);
+          const tdAct = document.createElement('td');
+          tdAct.textContent = row.action;
+          const tdRes = document.createElement('td');
+          const pill = document.createElement('span');
+          pill.className = `pill ${cls}`;
+          pill.textContent = `● ${row.result}`;
+          tdRes.appendChild(pill);
+          tr.append(tdTime, tdStep, tdAct, tdRes);
+          logBody.appendChild(tr);
+        }
 
-        this.el.simGapsList.innerHTML = (activeResult.gaps || []).length
-          ? activeResult.gaps.map((g) => (
-              `<div class="alert-item" style="margin-bottom:8px;"><div><div class="alert-title">${esc(g.name)} — ${esc(g.issue)}</div><div class="alert-meta">Used by: ${esc(g.used_by)}</div></div><button class="btn-secondary btn-sm" data-goto-deps="1" type="button">Fix in Dependencies</button></div>`
-            )).join('')
-          : '<div class="pill sov">No continuity gaps found for this scenario!</div>';
+        if (gapCount) {
+          for (const g of activeResult.gaps) {
+            const item = document.createElement('div');
+            item.className = 'alert-item';
+            item.style.marginBottom = '8px';
+            const left = document.createElement('div');
+            const title = document.createElement('div');
+            title.className = 'alert-title';
+            title.textContent = `${g.name} — ${g.issue}`;
+            const meta = document.createElement('div');
+            meta.className = 'alert-meta';
+            meta.textContent = `Used by: ${g.used_by}`;
+            left.append(title, meta);
+            const fixBtn = document.createElement('button');
+            fixBtn.className = 'btn-secondary btn-sm';
+            fixBtn.dataset.gotoDeps = '1';
+            fixBtn.type = 'button';
+            fixBtn.textContent = 'View Dependencies';
+            item.append(left, fixBtn);
+            gapsEl.appendChild(item);
+          }
+        } else {
+          const ok = document.createElement('div');
+          ok.className = 'pill sov';
+          ok.textContent = 'All live local checks passed — zero gaps found.';
+          gapsEl.appendChild(ok);
+        }
       } else {
         this.el.simRunningPct.textContent = '—';
         this.el.simRecovery.textContent = '—';
         this.el.simExposure.textContent = '—';
-        this.el.simRunLogBody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--ink-3);">Click "Run Simulation" to test against live dependencies.</td></tr>';
-        this.el.simGapsList.innerHTML = '<div class="card-sub">Run a simulation to inspect gaps.</div>';
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 4;
+        td.style.textAlign = 'center';
+        td.style.color = 'var(--ink-3)';
+        td.textContent = 'Select a scenario and click Run Check to test local resilience.';
+        tr.appendChild(td);
+        logBody.appendChild(tr);
+        const hint = document.createElement('div');
+        hint.className = 'card-sub';
+        hint.textContent = 'Run a live check to inspect gaps.';
+        gapsEl.appendChild(hint);
       }
 
-      this.el.simHistoryBody.innerHTML = (runs || []).map((r) => (
-        '<tr>' +
-          `<td>${esc(String(r.created_at).replace('T', ' ').slice(0, 19))}</td>` +
-          `<td><strong>${esc(r.scenario_name)}</strong></td>` +
-          `<td>${r.services_running_pct}%</td>` +
-          `<td>${r.recovery_days}d</td>` +
-          `<td><span class="pill ${r.risk_exposure === 'Low' ? 'sov' : r.risk_exposure === 'Medium' ? 'warn' : 'danger'}">${esc(r.risk_exposure)}</span></td>` +
-        '</tr>'
-      )).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--ink-3);">No runs recorded yet.</td></tr>';
+      const histBody = this.el.simHistoryBody;
+      histBody.replaceChildren();
+      if (!(runs || []).length) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 5;
+        td.style.textAlign = 'center';
+        td.style.color = 'var(--ink-3)';
+        td.textContent = 'No check runs recorded yet.';
+        tr.appendChild(td);
+        histBody.appendChild(tr);
+      } else {
+        for (const r of runs) {
+          const tr = document.createElement('tr');
+          const tdTime = document.createElement('td');
+          tdTime.textContent = String(r.created_at).replace('T', ' ').slice(0, 19);
+          const tdName = document.createElement('td');
+          const st = document.createElement('strong');
+          st.textContent = r.scenario_name;
+          tdName.appendChild(st);
+          const tdPct = document.createElement('td');
+          tdPct.textContent = `${r.services_running_pct}%`;
+          const tdGaps = document.createElement('td');
+          tdGaps.textContent = String((r.gaps || []).length);
+          const tdExp = document.createElement('td');
+          const pill = document.createElement('span');
+          const healthy = r.risk_exposure === 'Low';
+          const degraded = r.risk_exposure === 'Medium';
+          pill.className = `pill ${healthy ? 'sov' : degraded ? 'warn' : 'danger'}`;
+          pill.textContent = healthy ? 'Healthy' : degraded ? 'Degraded' : 'Critical';
+          tdExp.appendChild(pill);
+          tr.append(tdTime, tdName, tdPct, tdGaps, tdExp);
+          histBody.appendChild(tr);
+        }
+      }
     }
 
     openModal(id) { document.getElementById(id)?.classList.remove('hidden'); }
@@ -1033,6 +1847,8 @@
       );
 
       this.activeView = 'dashboard';
+      this.dashRange = '7d';
+      this.lastActivityEvents = [];
       this.searchQuery = '';
       this.modelsPayload = { models: [], ollama_host: '', models_txt_count: 0, auto_rules: [] };
       this.modelActivity = [];
@@ -1042,7 +1858,13 @@
       this.lastGwTrace = null;
       this.wsSessionId = null;
       this.wsMessages = [];
+      this.wsHistoryQuery = '';
       this.chatMessages = [];
+      this.lastGwTtft = null;
+      this.lastGwHash = '';
+      this.wsAbort = null;
+      this.gwAbort = null;
+      this.pendingDeleteChatId = null;
       this.isBusy = false;
 
       this.depLayer = 'All';
@@ -1065,10 +1887,26 @@
       this.view.toast('Voice text inserted');
     }
 
+    async _shortSha256(text) {
+      try {
+        if (!window.crypto?.subtle) return '';
+        const buf = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text || '')));
+        return Array.from(new Uint8Array(buf)).slice(0, 5).map((b) => b.toString(16).padStart(2, '0')).join('');
+      } catch {
+        return '';
+      }
+    }
+
     async start() {
       this._bindEvents();
       this.view.showView('dashboard');
       this.view.renderWorkspaceFiles(this.attachments.items);
+      this.view.renderTracePending(false);
+      window.addEventListener('resize', () => {
+        this.view.syncNavPill();
+        this.view.syncDashRangePill();
+        this.view.syncGwRouterPill();
+      }, { passive: true });
       await this.refreshAll();
     }
 
@@ -1085,6 +1923,8 @@
         ]);
 
         this.view.renderHealth(health);
+        this.lastActivityEvents = dash.activity_events || [];
+        this.view.dashRange = this.dashRange;
         this.view.renderDashboard(dash);
 
         this.modelsPayload = modelsData;
@@ -1097,9 +1937,9 @@
         }
         this.view.renderModels(this.models, this.activeModel, this.searchQuery);
         this.view.renderModelsInventory(this.modelsPayload, this.modelActivity, this.searchQuery, this.loadingModelName);
-        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId);
+        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
         this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, this.isBusy);
-        this.view.renderChat(this.chatMessages, this.activeModel, this.isBusy, this.lastGwTrace);
+        this.view.renderChat(this.chatMessages, this.activeModel, this.isBusy, this.lastGwTrace, this.lastGwTtft);
 
         this.dependencies = depsData.dependencies || [];
         if (!this.selectedDepId && this.dependencies.length) {
@@ -1115,9 +1955,7 @@
         if (!this.activeScenarioId && this.scenarios.length) {
           this.activeScenarioId = this.scenarios[0].id;
         }
-        if (!this.lastSimResult && this.simRuns.length) {
-          this.lastSimResult = this.simRuns[0];
-        }
+        // Start Continuity Tests clean — do NOT auto-display prior runs until user clicks Run Check.
         this.view.renderContinuity(this.scenarios, this.simRuns, this.activeScenarioId, this.lastSimResult);
       } catch (err) {
         this.view.renderHealth({ ollama_online: false });
@@ -1143,6 +1981,7 @@
       this.view.renderWorkspaceFiles(this.attachments.items);
 
       this.isBusy = true;
+      this.wsAbort = new AbortController();
       this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
 
       try {
@@ -1151,24 +1990,77 @@
           messages: this.wsMessages.filter((m) => !m.pending).map((m) => ({ role: m.role, content: m.content })),
           temperature: this.settings.current.temperature,
           system_prompt: this.settings.current.systemPrompt,
-        });
+        }, this.wsAbort.signal);
         pending.pending = false;
         pending.model = res.model || this.activeModel;
         pending.content = res.reply;
         pending.blocked = res.blocked;
         pending.latency_ms = res.trace?.latency_ms;
         this.wsSessionId = this.history.upsert(this.wsSessionId, this.wsMessages, 'chat');
-        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId);
+        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
         this.lastGwTrace = res.trace;
-        this.view.renderTrace(res.trace);
+        this.lastGwHash = await this._shortSha256(`${res.trace?.audit_id || ''}:${res.model || ''}:${displayText}`);
+        this.view.renderTrace(res.trace, this.lastGwHash);
         await this.refreshAll();
       } catch (err) {
         pending.pending = false;
-        pending.blocked = true;
-        pending.content = `**Workspace Error:** ${err.message}`;
+        if (err.name === 'AbortError') {
+          pending.content = '_Generation stopped._';
+          this.view.toast('Stopped');
+        } else {
+          pending.blocked = true;
+          pending.content = `**Workspace Error:** ${err.message}`;
+        }
         this.wsSessionId = this.history.upsert(this.wsSessionId, this.wsMessages, 'chat');
-        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId);
+        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
       } finally {
+        this.wsAbort = null;
+        this.isBusy = false;
+        this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, false);
+      }
+    }
+
+    async regenerateWorkspaceReply(assistantIdx) {
+      if (this.isBusy) return;
+      let userMsg = null;
+      for (let i = assistantIdx - 1; i >= 0; i -= 1) {
+        if (this.wsMessages[i]?.role === 'user') {
+          userMsg = this.wsMessages[i];
+          break;
+        }
+      }
+      if (!userMsg) return;
+      this.wsMessages = this.wsMessages.slice(0, assistantIdx);
+      const pending = { role: 'assistant', model: this.activeModel, content: '', pending: true };
+      this.wsMessages.push(pending);
+      this.isBusy = true;
+      this.wsAbort = new AbortController();
+      this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
+
+      try {
+        const res = await this.api.chatGateway({
+          model: this.activeModel,
+          messages: this.wsMessages.filter((m) => !m.pending).map((m) => ({ role: m.role, content: m.content })),
+          temperature: this.settings.current.temperature,
+          system_prompt: this.settings.current.systemPrompt,
+        }, this.wsAbort.signal);
+        pending.pending = false;
+        pending.model = res.model || this.activeModel;
+        pending.content = res.reply;
+        pending.blocked = res.blocked;
+        pending.latency_ms = res.trace?.latency_ms;
+        this.wsSessionId = this.history.upsert(this.wsSessionId, this.wsMessages, 'chat');
+        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
+      } catch (err) {
+        pending.pending = false;
+        if (err.name === 'AbortError') {
+          pending.content = '_Generation stopped._';
+        } else {
+          pending.blocked = true;
+          pending.content = `**Workspace Error:** ${err.message}`;
+        }
+      } finally {
+        this.wsAbort = null;
         this.isBusy = false;
         this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, false);
       }
@@ -1182,35 +2074,75 @@
       const pending = { role: 'assistant', model: this.activeModel, content: '', pending: true };
       this.chatMessages = [{ role: 'user', content: text }, pending];
       this.lastGwTrace = null;
+      this.lastGwTtft = null;
+      this.lastGwHash = '';
       this.isBusy = true;
-      this.view.renderChat(this.chatMessages, this.activeModel, true, null);
+      this.gwAbort = new AbortController();
+      this.view.renderTracePending(true);
+      this.view.renderChat(this.chatMessages, this.activeModel, true, null, null);
 
+      let streamFailed = false;
       try {
-        const res = await this.api.chatGateway({
-          model: this.activeModel,
-          messages: [{ role: 'user', content: text }],
-          temperature: this.settings.current.temperature,
-          system_prompt: this.settings.current.systemPrompt,
-        });
-        pending.pending = false;
-        pending.model = res.model || this.activeModel;
-        pending.content = res.reply;
-        pending.blocked = res.blocked;
-        pending.latency_ms = res.trace?.latency_ms;
-        this.lastGwTrace = res.trace;
-        this.view.renderTrace(res.trace);
+        await this.api.streamGateway(
+          {
+            model: this.activeModel,
+            messages: [{ role: 'user', content: text }],
+            temperature: this.settings.current.temperature,
+            system_prompt: this.settings.current.systemPrompt,
+          },
+          {
+            signal: this.gwAbort.signal,
+            onEvent: (eventName, data) => {
+              if (eventName === 'trace_step') {
+                this.view.renderTraceStep(Number(data.index), data.detail, data.state || 'ok');
+              } else if (eventName === 'token') {
+                if (this.lastGwTtft === null && data.ttft_ms !== undefined) {
+                  this.lastGwTtft = Number(data.ttft_ms);
+                }
+                pending.content += String(data.text || '');
+                this.view.renderChat(this.chatMessages, this.activeModel, true, null, this.lastGwTtft);
+              } else if (eventName === 'done') {
+                pending.pending = false;
+                pending.model = data.model || this.activeModel;
+                pending.blocked = Boolean(data.blocked);
+                this.lastGwTrace = data.trace || null;
+                this.lastGwHash = data.short_hash || '';
+                if (data.ttft_ms !== undefined) this.lastGwTtft = Number(data.ttft_ms);
+                if (this.lastGwTrace) {
+                  this.view.renderTrace(this.lastGwTrace, this.lastGwHash);
+                }
+              } else if (eventName === 'error') {
+                streamFailed = true;
+                pending.pending = false;
+                pending.blocked = true;
+                pending.content = `**Gateway Error:** ${data.error || 'Unknown streaming error'}`;
+                if (data.trace) {
+                  this.lastGwTrace = data.trace;
+                  this.view.renderTrace(data.trace, '');
+                }
+              }
+            },
+          }
+        );
+        if (!streamFailed && pending.pending) {
+          pending.pending = false;
+        }
         await this.refreshAll();
       } catch (err) {
         pending.pending = false;
-        pending.blocked = true;
-        pending.content = `**Gateway Error:** ${err.message}`;
-        if (err.payload?.trace) {
-          this.lastGwTrace = err.payload.trace;
-          this.view.renderTrace(err.payload.trace);
+        if (err.name === 'AbortError') {
+          if (!pending.content) pending.content = '_Request stopped._';
+          this.view.renderTracePending(false);
+          this.view.toast('Stopped');
+        } else {
+          pending.blocked = true;
+          pending.content = `**Gateway Error:** ${err.message}`;
+          this.view.renderTracePending(false);
         }
       } finally {
+        this.gwAbort = null;
         this.isBusy = false;
-        this.view.renderChat(this.chatMessages, this.activeModel, false, this.lastGwTrace);
+        this.view.renderChat(this.chatMessages, this.activeModel, false, this.lastGwTrace, this.lastGwTtft);
       }
     }
 
@@ -1240,7 +2172,12 @@
       });
 
       el.navItems.forEach((btn) => btn.addEventListener('click', () => this._switchNav(btn.dataset.nav)));
-      el.refreshBtn.addEventListener('click', () => { this.refreshAll(); this.view.toast('Synced with local backend'); });
+      el.dashRangeSwitch?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-range]');
+        if (!btn) return;
+        this.dashRange = btn.dataset.range;
+        this.view.renderActivityChart(this.lastActivityEvents, this.dashRange);
+      });
 
       el.topbarActionBtn.addEventListener('click', () => {
         if (['workspace', 'gateway', 'models'].includes(this.activeView)) this.view.openModal('modelModal');
@@ -1257,7 +2194,19 @@
         this.view.renderPolicies(this.policiesData, this.auditLogs, this.searchQuery);
       });
 
-      // AI Workspace events (History rail, + attach, inline model, voice)
+      // AI Workspace events (Collapsible drawer, search, + attach, segmented model switcher, voice, Stop, Copy, Regenerate)
+      el.wsHistoryToggleBtn.addEventListener('click', () => {
+        el.wsLayout.classList.add('rail-collapsed');
+        el.wsHistoryToggleBtn.setAttribute('aria-expanded', 'false');
+      });
+      el.wsHistoryExpandBtn.addEventListener('click', () => {
+        el.wsLayout.classList.remove('rail-collapsed');
+        el.wsHistoryToggleBtn.setAttribute('aria-expanded', 'true');
+      });
+      el.wsHistorySearch.addEventListener('input', (e) => {
+        this.wsHistoryQuery = e.target.value;
+        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
+      });
       el.wsAttachBtn.addEventListener('click', () => el.wsFileInput.click());
       el.wsFileInput.addEventListener('change', async (e) => {
         const { added, skipped } = await this.attachments.addFiles(e.target.files);
@@ -1273,17 +2222,48 @@
         this.view.renderWorkspaceFiles(this.attachments.items);
       });
       el.wsVoiceBtn.addEventListener('click', () => this.voice.toggle());
-      el.wsModelSelect.addEventListener('change', (e) => {
-        this.activeModel = e.target.value;
+      el.wsStopBtn.addEventListener('click', () => {
+        if (this.wsAbort) this.wsAbort.abort();
+      });
+      const closeWsModelDrop = () => {
+        el.wsModelDrop?.classList.remove('open');
+        el.wsMain?.classList.remove('drop-open');
+        el.wsModelDropBtn?.setAttribute('aria-expanded', 'false');
+      };
+      el.wsModelDropBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isOpen = el.wsModelDrop.classList.toggle('open');
+        el.wsMain?.classList.toggle('drop-open', isOpen);
+        el.wsModelDropBtn.setAttribute('aria-expanded', String(isOpen));
+        if (isOpen) requestAnimationFrame(() => this.view.syncWsDropPill());
+      });
+      el.wsModelDropMenu.addEventListener('mouseover', (e) => {
+        const opt = e.target.closest('.ws-model-opt');
+        if (opt) this.view.syncWsDropPill(opt);
+      });
+      el.wsModelDropMenu.addEventListener('mouseleave', () => {
+        this.view.syncWsDropPill();
+      });
+      el.wsModelDropMenu.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-ws-model]');
+        if (!btn) return;
+        this.activeModel = btn.dataset.wsModel;
+        closeWsModelDrop();
         this.view.renderModels(this.models, this.activeModel, this.searchQuery);
+        const mode = this.activeModel === 'auto' ? 'auto' : 'manual';
+        el.gwRouterSwitch.querySelectorAll('.gw-router-btn').forEach((b) => b.classList.toggle('active', b.dataset.routeMode === mode));
+        requestAnimationFrame(() => this.view.syncGwRouterPill());
         this.view.toast(this.activeModel === 'auto' ? 'Auto Smart Router enabled' : `Workspace model: ${this.activeModel}`);
+      });
+      document.addEventListener('click', (e) => {
+        if (el.wsModelDrop && !el.wsModelDrop.contains(e.target)) closeWsModelDrop();
       });
       el.wsClearBtn.addEventListener('click', () => {
         this.wsSessionId = null;
         this.wsMessages = [];
         this.attachments.clear();
         this.view.renderWorkspaceFiles(this.attachments.items);
-        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId);
+        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
         this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, false);
         el.wsInput.focus();
       });
@@ -1292,14 +2272,14 @@
         if (del) {
           e.stopPropagation();
           const delId = del.dataset.wsDel;
-          this.history.remove(delId);
-          if (this.wsSessionId === delId) {
-            this.wsSessionId = null;
-            this.wsMessages = [];
-            this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, false);
+          const target = this.history.get(delId);
+          this.pendingDeleteChatId = delId;
+          if (el.deleteChatDesc) {
+            el.deleteChatDesc.textContent = target?.title
+              ? `Remove "${target.title}" from your local chat history?`
+              : 'This conversation will be removed from your local chat history.';
           }
-          this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId);
-          this.view.toast('Chat deleted');
+          this.view.openModal('deleteChatModal');
           return;
         }
         const row = e.target.closest('[data-ws-session]');
@@ -1308,14 +2288,40 @@
         if (!found) return;
         this.wsSessionId = found.id;
         this.wsMessages = found.messages.map((m) => ({ ...m }));
-        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId);
+        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
         this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, false);
+      });
+      el.confirmDeleteChatBtn.addEventListener('click', () => {
+        const delId = this.pendingDeleteChatId;
+        this.pendingDeleteChatId = null;
+        this.view.closeModal('deleteChatModal');
+        if (!delId) return;
+        this.history.remove(delId);
+        if (this.wsSessionId === delId) {
+          this.wsSessionId = null;
+          this.wsMessages = [];
+          this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, false);
+        }
+        this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
+        this.view.toast('Chat deleted');
       });
       el.wsChatThread.addEventListener('click', async (e) => {
         const copyBtn = e.target.closest('[data-copy-code]');
         if (copyBtn) {
           const code = copyBtn.closest('.code-block')?.querySelector('code')?.textContent || '';
           try { await navigator.clipboard.writeText(code); this.view.toast('Code copied'); } catch {}
+          return;
+        }
+        const wsCopy = e.target.closest('[data-ws-copy]');
+        if (wsCopy) {
+          const idx = Number(wsCopy.dataset.wsCopy);
+          const content = this.wsMessages[idx]?.content || '';
+          try { await navigator.clipboard.writeText(content); this.view.toast('Reply copied'); } catch {}
+          return;
+        }
+        const wsRegen = e.target.closest('[data-ws-regen]');
+        if (wsRegen) {
+          await this.regenerateWorkspaceReply(Number(wsRegen.dataset.wsRegen));
         }
       });
       el.wsInput.addEventListener('keydown', (e) => {
@@ -1377,8 +2383,8 @@
         this.view.toast('Gateway settings saved locally');
       });
 
-      // Dashboard alerts ack
-      el.alertsList.addEventListener('click', async (e) => {
+      // Dashboard alerts ack (guarded if alerts panel is absent in executive layout)
+      el.alertsList?.addEventListener('click', async (e) => {
         const btn = e.target.closest('[data-ack-alert]');
         if (!btn) return;
         await this.api.ackAlert(btn.dataset.ackAlert);
@@ -1405,6 +2411,7 @@
       const syncRouterSwitch = () => {
         const mode = this.activeModel === 'auto' ? 'auto' : 'manual';
         el.gwRouterSwitch.querySelectorAll('.gw-router-btn').forEach((b) => b.classList.toggle('active', b.dataset.routeMode === mode));
+        requestAnimationFrame(() => this.view.syncGwRouterPill());
       };
 
       el.gwPresetGrid.addEventListener('click', (e) => {
@@ -1436,11 +2443,18 @@
         this.view.toast(this.activeModel === 'auto' ? 'Smart Auto-Router enabled' : `Switched to ${this.activeModel}`);
       });
 
+      el.gatewayStopBtn.addEventListener('click', () => {
+        if (this.gwAbort) this.gwAbort.abort();
+      });
+
       el.clearChatBtn.addEventListener('click', () => {
         this.chatMessages = [];
         this.lastGwTrace = null;
+        this.lastGwTtft = null;
+        this.lastGwHash = '';
         el.gatewayInput.value = '';
-        this.view.renderChat(this.chatMessages, this.activeModel, false, null);
+        this.view.renderChat(this.chatMessages, this.activeModel, false, null, null);
+        this.view.renderTracePending(false);
       });
 
       el.chatThread.addEventListener('click', async (e) => {
@@ -1491,6 +2505,7 @@
         }
         if (e.target.closest('[data-test-cutoff]')) {
           this._switchNav('continuity');
+          el.runScenarioBtn?.click();
           return;
         }
         const delBtn = e.target.closest('[data-delete-dep]');
@@ -1589,6 +2604,9 @@
       });
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
+          el.wsModelDrop?.classList.remove('open');
+          el.wsMain?.classList.remove('drop-open');
+          el.wsModelDropBtn?.setAttribute('aria-expanded', 'false');
           document.querySelectorAll('.modal-overlay').forEach((m) => m.classList.add('hidden'));
         }
       });
@@ -1597,11 +2615,12 @@
 
   /* ------------------------------------------------------------------------
      6. ChimeraSnowEffectHandler
-     Lightweight canvas snowfall designed for the light Chimera theme:
-       - Ambient falling snowflakes + tiny 6-ray frosty crystals
-       - Cursor-following snowball trail (pointermove)
-       - Radial snowburst explosion on click (pointerdown)
-     Persists toggle preference in localStorage and stops rAF when disabled.
+     Interactive icy-blue canvas snowfall (Chimera palette: #7CC4FA / #BAE6FD / #E0F2FE):
+       - Gentle ambient snowflakes that deflect sideways/downward near cursor
+       - Soft bottom snowbank that naturally grows and spreads over time
+       - Sweeping mouse over the drift brushes, parts, and clears it smoothly
+       - Clicking near the drift triggers a soft icy-blue snow splash
+       - Smooth fade-in/out when toggled On/Off
      ------------------------------------------------------------------------ */
   class ChimeraSnowEffectHandler {
     constructor(canvas, toggleBtn) {
@@ -1611,11 +2630,17 @@
       this.storageKey = 'chimera_snow_enabled';
       this.flakes = [];
       this.particles = [];
-      this.maxParticles = 180;
+      this.snowballs = [];
+      this.maxParticles = 140;
+      this.maxSnowballs = 14;
       this.binSize = 6;
       this.drift = [];
-      this.maxDrift = 40;
+      this.maxDrift = 48;
+      this.startedAt = 0;
+      this.capOpacity = 0;
+      this.cursor = { x: -999, y: -999, vx: 0, vy: 0, active: false, lastAt: 0 };
       this.lastBrushAt = 0;
+      this.fadeTimer = null;
       this.rafId = null;
       this.width = 0;
       this.height = 0;
@@ -1623,6 +2648,7 @@
 
       this._onResize = () => this._resize();
       this._onPointerMove = (e) => this._handleMove(e);
+      this._onPointerLeave = () => { this.cursor.active = false; };
       this._onPointerDown = (e) => this._handleBurst(e);
       this._onVisibility = () => {
         if (document.hidden) {
@@ -1650,7 +2676,8 @@
       if (!this.canvas || !this.ctx) return;
       this._resize();
       window.addEventListener('resize', this._onResize, { passive: true });
-      window.addEventListener('pointermove', this._onPointerMove, { passive: true });
+      window.addEventListener('mousemove', this._onPointerMove, { passive: true });
+      document.addEventListener('mouseleave', this._onPointerLeave, { passive: true });
       window.addEventListener('pointerdown', this._onPointerDown, { passive: true });
       document.addEventListener('visibilitychange', this._onVisibility);
       if (this.toggleBtn) {
@@ -1674,19 +2701,20 @@
     _depositSnow(x, amount) {
       if (!this.drift.length) return;
       const idx = Math.max(0, Math.min(this.drift.length - 1, Math.floor(x / this.binSize)));
-      for (let off = -2; off <= 2; off++) {
+      // Spread slightly wider so accumulated drifts grow organically.
+      for (let off = -3; off <= 3; off += 1) {
         const j = idx + off;
         if (j < 0 || j >= this.drift.length) continue;
-        const w = 1 - Math.abs(off) * 0.28;
+        const w = Math.max(0.18, 1 - Math.abs(off) * 0.24);
         this.drift[j] = Math.min(this.maxDrift, this.drift[j] + amount * w);
       }
     }
 
-    _disturbSnowbank(clientX, radiusBins, force, puffCount) {
+    _disturbSnowbank(clientX, radiusBins, force, puffCount, pushDir = 0) {
       const center = Math.floor(clientX / this.binSize);
       let scooped = 0;
 
-      for (let off = -radiusBins; off <= radiusBins; off++) {
+      for (let off = -radiusBins; off <= radiusBins; off += 1) {
         const j = center + off;
         if (j < 0 || j >= this.drift.length) continue;
         const falloff = Math.cos((off / (radiusBins + 1)) * (Math.PI / 2));
@@ -1695,48 +2723,72 @@
         scooped += take;
       }
 
-      // Push a little of the displaced snow onto the left & right edges like a real scoop.
-      const leftEdge = center - radiusBins - 1;
-      const rightEdge = center + radiusBins + 1;
-      const pile = scooped * 0.08;
-      if (leftEdge >= 0) this.drift[leftEdge] = Math.min(this.maxDrift, this.drift[leftEdge] + pile);
-      if (rightEdge < this.drift.length) this.drift[rightEdge] = Math.min(this.maxDrift, this.drift[rightEdge] + pile);
+      // Roll the brushed snow into soft round snowball clumps (instead of splitting water/waves).
+      if (scooped > 1.8) {
+        const dir = pushDir >= 0 ? 1 : -1;
+        const existing = this.snowballs.find((b) => Math.abs(b.x - clientX) < 38);
+        if (existing) {
+          existing.r = Math.min(13, existing.r + Math.min(1.6, scooped * 0.08));
+          existing.vx = Math.max(-4.5, Math.min(4.5, existing.vx * 0.5 + dir * (1.2 + Math.min(2.2, Math.abs(pushDir) * 0.14))));
+          existing.life = Math.min(480, existing.life + 140);
+        } else {
+          if (this.snowballs.length >= this.maxSnowballs) this.snowballs.shift();
+          this.snowballs.push({
+            x: clientX + dir * (radiusBins * this.binSize * 0.45),
+            y: this.height - Math.max(4, this._driftHeightAt(clientX)),
+            vx: dir * (1.0 + Math.min(2.6, Math.abs(pushDir) * 0.15)),
+            vy: -0.9 - Math.random() * 0.8,
+            r: Math.max(4.5, Math.min(10, 3.8 + scooped * 0.18)),
+            rot: Math.random() * Math.PI * 2,
+            life: 420,
+          });
+        }
+      }
 
-      // Launch snowy puffs upward that arc under gravity and settle back into the drift.
-      for (let i = 0; i < puffCount; i++) {
-        const spread = (Math.random() - 0.5) * radiusBins * this.binSize * 1.1;
+      // Tiny powdery wisps that float up gently from the brushed path.
+      for (let i = 0; i < Math.min(puffCount, 5); i += 1) {
+        const spread = (Math.random() - 0.5) * radiusBins * this.binSize * 0.9;
         this._pushParticle({
           x: clientX + spread,
-          y: this.height - Math.max(4, this._driftHeightAt(clientX + spread)),
-          vx: (Math.random() - 0.5) * (force * 0.65 + 1.6),
-          vy: -(1.8 + Math.random() * (force * 0.55 + 2.0)),
-          r: 1.8 + Math.random() * 2.8,
-          alpha: 0.72 + Math.random() * 0.25,
-          gravity: 0.11,
-          sparkle: i % 4 === 0,
+          y: this.height - Math.max(3, this._driftHeightAt(clientX + spread)),
+          vx: (Math.random() - 0.5) * 1.6 + Math.max(-1.8, Math.min(1.8, pushDir * 0.1)),
+          vy: -(0.9 + Math.random() * 1.5),
+          r: 1.4 + Math.random() * 1.8,
+          alpha: 0.6 + Math.random() * 0.25,
+          gravity: 0.08,
+          sparkle: false,
         });
       }
     }
 
     _handleMove(event) {
-      if (!this.enabled || document.hidden || !this.drift.length) return;
-      const surfaceY = this.height - this._driftHeightAt(event.clientX);
-      // ONLY the settled bottom snowbank is interactive (falling snow is calm).
-      if (event.clientY < surfaceY - 14) return;
-
+      if (!this.enabled || document.hidden) return;
       const now = performance.now();
-      if (now - this.lastBrushAt < 28) return;
+      const dt = Math.max(1, now - (this.cursor.lastAt || now));
+      const dx = this.cursor.active ? event.clientX - this.cursor.x : 0;
+      const dy = this.cursor.active ? event.clientY - this.cursor.y : 0;
+      this.cursor.vx = (dx / dt) * 16;
+      this.cursor.vy = (dy / dt) * 16;
+      this.cursor.x = event.clientX;
+      this.cursor.y = event.clientY;
+      this.cursor.lastAt = now;
+      this.cursor.active = true;
+
+      if (!this.drift.length) return;
+      const surfaceY = this.height - this._driftHeightAt(event.clientX);
+      if (event.clientY < surfaceY - 18) return;
+
+      if (now - this.lastBrushAt < 22) return;
       this.lastBrushAt = now;
-      this._disturbSnowbank(event.clientX, 6, 4.2, 4);
+      this._disturbSnowbank(event.clientX, 7, 5.2, 5, this.cursor.vx);
     }
 
     _handleBurst(event) {
       if (!this.enabled || document.hidden || !this.drift.length) return;
       if (this.toggleBtn && this.toggleBtn.contains(event.target)) return;
       const surfaceY = this.height - this._driftHeightAt(event.clientX);
-      // Trigger a snowbank splash when clicking on or right above the settled snow.
-      if (event.clientY < surfaceY - 26) return;
-      this._disturbSnowbank(event.clientX, 10, 9.5, 18);
+      if (event.clientY < surfaceY - 28) return;
+      this._disturbSnowbank(event.clientX, 11, 10.5, 20, 0);
     }
 
     _pushParticle(p) {
@@ -1747,6 +2799,7 @@
     }
 
     _applyState() {
+      clearTimeout(this.fadeTimer);
       document.body.classList.toggle('snow-active', this.enabled);
       if (this.toggleBtn) {
         this.toggleBtn.classList.toggle('active', this.enabled);
@@ -1754,13 +2807,24 @@
         this.toggleBtn.title = this.enabled ? 'Turn off winter snow' : 'Turn on winter snow';
       }
       if (this.enabled) {
+        if (!this.startedAt) this.startedAt = performance.now();
         if (!this.flakes.length) this._seedFlakes();
         if (!this.drift.length) this._seedDrift();
         this._startLoop();
       } else {
-        this._stopLoop();
-        this.particles = [];
-        this.ctx.clearRect(0, 0, this.width, this.height);
+        document.documentElement.style.setProperty('--snow-cap-opacity', '0');
+        // Wait for the CSS opacity fade-out before halting rAF and clearing.
+        this.fadeTimer = setTimeout(() => {
+          if (!this.enabled) {
+            this._stopLoop();
+            this.particles = [];
+            this.snowballs = [];
+            this.capOpacity = 0;
+            this.startedAt = 0;
+            this._seedDrift();
+            this.ctx.clearRect(0, 0, this.width, this.height);
+          }
+        }, 440);
       }
     }
 
@@ -1777,24 +2841,26 @@
 
     _seedDrift() {
       const bins = Math.max(10, Math.ceil(this.width / this.binSize) + 1);
-      // Start with a soft initial snowbank along the bottom edge so it is ready to brush/play immediately.
-      this.drift = Array.from({ length: bins }, (_, i) => {
-        const t = i / Math.max(1, bins - 1);
-        return 13 + Math.sin(t * Math.PI * 5) * 4 + Math.cos(t * Math.PI * 9) * 2.2;
-      });
+      // Start completely clear on page load — snow accumulates gradually over time.
+      this.drift = new Array(bins).fill(0);
+      this.snowballs = [];
+      this.capOpacity = 0;
+      document.documentElement.style.setProperty('--snow-cap-opacity', '0');
     }
 
     _seedFlakes() {
-      const count = Math.min(90, Math.max(40, Math.round(this.width / 20)));
+      const count = Math.min(105, Math.max(48, Math.round(this.width / 17)));
       this.flakes = Array.from({ length: count }, () => ({
         x: Math.random() * this.width,
         y: Math.random() * this.height,
-        r: 1.5 + Math.random() * 2.6,
-        vy: 0.45 + Math.random() * 0.9,
-        drift: 0.3 + Math.random() * 0.55,
+        r: 1.4 + Math.random() * 2.8,
+        vx: 0,
+        vy: 0.42 + Math.random() * 0.92,
+        boostY: 0,
+        drift: 0.28 + Math.random() * 0.52,
         phase: Math.random() * Math.PI * 2,
-        alpha: 0.42 + Math.random() * 0.45,
-        sparkle: Math.random() < 0.22,
+        alpha: 0.45 + Math.random() * 0.45,
+        sparkle: Math.random() < 0.24,
       }));
     }
 
@@ -1819,10 +2885,60 @@
     }
 
     _smoothDrift() {
-      // Gentle neighbor relaxation so the snowbank stays naturally curved.
-      for (let i = 1; i < this.drift.length - 1; i++) {
-        const avg = (this.drift[i - 1] + this.drift[i + 1]) * 0.5;
-        this.drift[i] += (avg - this.drift[i]) * 0.06;
+      // Only relax very steep cliffs so cleared paths stay calm (no water/wave sloshing).
+      for (let i = 1; i < this.drift.length - 1; i += 1) {
+        const leftDiff = this.drift[i] - this.drift[i - 1];
+        const rightDiff = this.drift[i] - this.drift[i + 1];
+        if (leftDiff > 2.2) {
+          const shift = (leftDiff - 2.2) * 0.08;
+          this.drift[i] -= shift;
+          this.drift[i - 1] += shift;
+        }
+        if (rightDiff > 2.2) {
+          const shift = (rightDiff - 2.2) * 0.08;
+          this.drift[i] -= shift;
+          this.drift[i + 1] += shift;
+        }
+      }
+    }
+
+    _drawSnowballs() {
+      const ctx = this.ctx;
+      for (let i = this.snowballs.length - 1; i >= 0; i -= 1) {
+        const b = this.snowballs[i];
+        b.x += b.vx;
+        b.vx *= 0.965;
+        b.rot += b.vx * 0.08;
+        b.vy += 0.14;
+        b.y += b.vy;
+        const groundY = this.height - Math.max(0, this._driftHeightAt(b.x)) - b.r * 0.65;
+        if (b.y > groundY) {
+          b.y = groundY;
+          b.vy = 0;
+        }
+        b.life -= 1;
+        if (b.life < 120) b.r *= 0.992;
+        if (b.life <= 0 || b.r < 1.8 || b.x < -30 || b.x > this.width + 30) {
+          if (b.x >= 0 && b.x <= this.width) this._depositSnow(b.x, 0.9);
+          this.snowballs.splice(i, 1);
+          continue;
+        }
+
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        ctx.rotate(b.rot);
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.14)';
+        ctx.shadowBlur = 7;
+        ctx.shadowOffsetY = 2;
+        const g = ctx.createRadialGradient(-b.r * 0.3, -b.r * 0.3, b.r * 0.15, 0, 0, b.r);
+        g.addColorStop(0, 'rgba(255, 255, 255, 1)');
+        g.addColorStop(0.75, 'rgba(248, 250, 252, 0.96)');
+        g.addColorStop(1, 'rgba(226, 232, 240, 0.92)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
     }
 
@@ -1831,15 +2947,19 @@
       const n = this.drift.length;
       if (n < 2) return;
 
+      // Crisp realistic soft white snowbank with subtle neutral depth shadow (zero blue tint).
       const grad = ctx.createLinearGradient(0, this.height - this.maxDrift, 0, this.height);
-      grad.addColorStop(0, 'rgba(240, 249, 255, 0.96)');
-      grad.addColorStop(0.55, 'rgba(224, 242, 254, 0.92)');
-      grad.addColorStop(1, 'rgba(186, 230, 253, 0.88)');
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+      grad.addColorStop(0.55, 'rgba(248, 250, 252, 0.95)');
+      grad.addColorStop(1, 'rgba(236, 240, 243, 0.92)');
 
       ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.10)';
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = -2;
       ctx.beginPath();
       ctx.moveTo(0, this.height);
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < n; i += 1) {
         ctx.lineTo(i * this.binSize, this.height - this.drift[i]);
       }
       ctx.lineTo(this.width, this.height);
@@ -1847,16 +2967,17 @@
       ctx.fillStyle = grad;
       ctx.fill();
 
-      // Soft icy crest line so the snowbank reads clearly against white pages.
+      // Delicate neutral shadow rim so the white drift reads cleanly on light backgrounds.
+      ctx.shadowColor = 'transparent';
       ctx.beginPath();
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < n; i += 1) {
         const x = i * this.binSize;
         const y = this.height - this.drift[i];
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.34)';
+      ctx.lineWidth = 1.25;
       ctx.stroke();
       ctx.restore();
     }
@@ -1868,10 +2989,12 @@
       if (sparkle) {
         ctx.translate(x, y);
         ctx.rotate(rot);
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1.15;
-        const arm = r * 1.45;
-        for (let i = 0; i < 3; i++) {
+        ctx.shadowColor = 'rgba(100, 116, 139, 0.25)';
+        ctx.shadowBlur = 2.5;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+        ctx.lineWidth = 1.25;
+        const arm = r * 1.48;
+        for (let i = 0; i < 3; i += 1) {
           ctx.beginPath();
           ctx.moveTo(-arm, 0);
           ctx.lineTo(arm, 0);
@@ -1879,14 +3002,14 @@
           ctx.rotate(Math.PI / 3);
         }
       } else {
-        ctx.fillStyle = '#bae6fd';
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
         ctx.beginPath();
-        ctx.arc(x, y, r + 0.9, 0, Math.PI * 2);
+        ctx.arc(x, y + 0.6, r + 0.75, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
         ctx.beginPath();
-        ctx.arc(x, y, r * 0.65, 0, Math.PI * 2);
+        ctx.arc(x, y, r * 0.92, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -1896,16 +3019,35 @@
       const ctx = this.ctx;
       ctx.clearRect(0, 0, this.width, this.height);
 
-      // 1. Calm falling snowflakes that settle into the bottom snowbank.
+      const repulseRadius = 110;
+      const repulseSq = repulseRadius * repulseRadius;
+
+      // 1. Falling icy-blue snowflakes with gentle mouse deflection and natural accumulation.
       for (const f of this.flakes) {
-        f.y += f.vy;
-        f.x += Math.sin(t * f.drift + f.phase) * 0.45;
+        if (this.cursor.active) {
+          const dx = f.x - this.cursor.x;
+          const dy = f.y - this.cursor.y;
+          const distSq = dx * dx + dy * dy;
+          if (distSq < repulseSq && distSq > 1) {
+            const dist = Math.sqrt(distSq);
+            const strength = (1 - dist / repulseRadius) * 0.55;
+            f.vx += (dx / dist) * strength + Math.max(-1.2, Math.min(1.2, this.cursor.vx * 0.04));
+            f.boostY += Math.abs(dy / dist) * strength * 0.65 + 0.15;
+          }
+        }
+
+        f.vx *= 0.94;
+        f.boostY *= 0.93;
+        f.x += Math.sin(t * f.drift + f.phase) * 0.45 + f.vx;
+        f.y += f.vy + Math.min(3.5, f.boostY);
 
         const floorY = this.height - this._driftHeightAt(f.x);
         if (f.y >= floorY) {
-          this._depositSnow(f.x, 0.22);
+          this._depositSnow(f.x, 0.26);
           f.y = -8;
           f.x = Math.random() * this.width;
+          f.vx = 0;
+          f.boostY = 0;
         }
         if (f.x > this.width + 8) f.x = -8;
         if (f.x < -8) f.x = this.width + 8;
@@ -1913,12 +3055,27 @@
         this._drawSnowItem(f.x, f.y, f.r, f.alpha, f.sparkle, t * 0.35 + f.phase);
       }
 
-      // 2. Render smooth settled snowbank along the bottom edge.
-      this._smoothDrift();
-      this._drawSnowbank();
+      // Decay cursor velocity gently so stationary pointer stops pushing.
+      this.cursor.vx *= 0.85;
+      this.cursor.vy *= 0.85;
 
-      // 3. Displaced puffs from brushing or clicking the settled snowbank.
-      for (let i = this.particles.length - 1; i >= 0; i--) {
+      // 2. Smooth bottom white snow drift + gradually build composer cap opacity over ~45s.
+      if (this.startedAt) {
+        const elapsedSec = (performance.now() - this.startedAt) * 0.001;
+        const targetCap = Math.min(1, Math.max(0, (elapsedSec - 6) / 40));
+        if (Math.abs(targetCap - this.capOpacity) > 0.02) {
+          this.capOpacity = targetCap;
+          document.documentElement.style.setProperty('--snow-cap-opacity', targetCap.toFixed(2));
+        }
+      }
+      this._smoothDrift();
+      if (this.drift.some((h) => h > 0.4)) {
+        this._drawSnowbank();
+      }
+      this._drawSnowballs();
+
+      // 3. Displaced icy-blue snow puffs from brushing or clicking the drift.
+      for (let i = this.particles.length - 1; i >= 0; i -= 1) {
         const p = this.particles[i];
         p.x += p.vx;
         p.y += p.vy;
@@ -1927,7 +3084,7 @@
 
         const floorY = this.height - this._driftHeightAt(p.x);
         if (p.vy > 0 && p.y >= floorY) {
-          this._depositSnow(p.x, 0.55);
+          this._depositSnow(p.x, 0.58);
           this.particles.splice(i, 1);
           continue;
         }

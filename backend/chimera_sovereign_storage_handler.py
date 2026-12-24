@@ -137,18 +137,153 @@ class ChimeraSovereignStorageHandler:
                 )
 
             scen_count = self._conn.execute("SELECT COUNT(*) FROM continuity_scenarios").fetchone()[0]
+            legacy_keys = {
+                r[0]
+                for r in self._conn.execute("SELECT scenario_key FROM continuity_scenarios").fetchall()
+            }
+            runs_count = self._conn.execute("SELECT COUNT(*) FROM continuity_runs").fetchone()[0]
+            real_templates = [
+                ("ollama_runtime", "Ollama Local Runtime", "Live probe of http://127.0.0.1:11434/api/tags and installed models.", now),
+                ("ram_status", "RAM Slot & /api/ps", "Checks live loaded models against the 1-model RAM limit.", now),
+                ("sqlite_wal", "SQLite WAL Durability", "Verifies journal_mode=WAL, integrity_check, and DB file health.", now),
+                ("fallback_models", "Fallback Model Availability", "Checks that alternate local chat models exist for failover.", now),
+            ]
             if scen_count == 0:
                 self._conn.executemany(
                     "INSERT INTO continuity_scenarios (scenario_key, name, description, created_at) VALUES (?, ?, ?, ?)",
-                    [
-                        ("model_revoked", "Model access revoked", "External model API stops responding immediately.", now),
-                        ("legal_order", "Legal data order", "Foreign provider compelled to disclose stored data.", now),
-                        ("price_shock", "Price shock", "External API token prices triple overnight.", now),
-                        ("cloud_cutoff", "Cloud region cut off", "Primary cloud platform becomes unreachable.", now),
-                    ],
+                    real_templates,
+                )
+            elif runs_count == 0 and legacy_keys.issubset({"model_revoked", "legal_order", "price_shock", "cloud_cutoff"}):
+                self._conn.execute("DELETE FROM continuity_scenarios")
+                self._conn.executemany(
+                    "INSERT INTO continuity_scenarios (scenario_key, name, description, created_at) VALUES (?, ?, ?, ?)",
+                    real_templates,
                 )
 
             self._conn.commit()
+
+    def get_sqlite_health(self) -> dict[str, Any]:
+        """Run real SQLite durability & integrity checks against the local DB."""
+        with self._lock:
+            journal_mode = str(self._conn.execute("PRAGMA journal_mode;").fetchone()[0]).lower()
+            integrity = str(self._conn.execute("PRAGMA integrity_check;").fetchone()[0])
+            audit_count = int(self._conn.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0])
+            dep_count = int(self._conn.execute("SELECT COUNT(*) FROM dependencies").fetchone()[0])
+            pol_count = int(self._conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0])
+            runs_count = int(self._conn.execute("SELECT COUNT(*) FROM continuity_runs").fetchone()[0])
+        size_kb = round(self.db_path.stat().st_size / 1024, 1) if self.db_path.exists() else 0.0
+        return {
+            "db_path": str(self.db_path),
+            "journal_mode": journal_mode,
+            "integrity": integrity,
+            "size_kb": size_kb,
+            "audit_count": audit_count,
+            "dependency_count": dep_count,
+            "policy_count": pol_count,
+            "runs_count": runs_count,
+        }
+
+    def sync_local_stack_dependencies(self, ollama_models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Ensure real local runtime stack + installed Ollama models appear in dependencies."""
+        chat_names = [m["name"] for m in ollama_models if m.get("name") and "embed" not in str(m["name"]).lower()]
+        core_entries = [
+            {
+                "name": "Chimera Sovereign Server",
+                "layer": "Platform",
+                "foreign_reach": "None",
+                "exit_time_days": 0,
+                "risk": "Low",
+                "used_by": "UI & Local API (127.0.0.1:8080)",
+                "replacement": "Restart python backend/chimera_sovereign_service.py",
+                "owner": "Local Host",
+                "exit_plan_ready": 1,
+                "exit_plan_note": "Zero-dependency stdlib HTTP service bound to 127.0.0.1:8080.",
+            },
+            {
+                "name": "Ollama Local Daemon",
+                "layer": "Infrastructure",
+                "foreign_reach": "None",
+                "exit_time_days": 0,
+                "risk": "Low",
+                "used_by": "Model Gateway & AI Workspace",
+                "replacement": "Restart local Ollama on 127.0.0.1:11434",
+                "owner": "Local Host",
+                "exit_plan_ready": 1,
+                "exit_plan_note": "Loopback-only Ollama runtime with OLLAMA_NO_CLOUD=1.",
+            },
+            {
+                "name": "SQLite Audit Store",
+                "layer": "Data",
+                "foreign_reach": "None",
+                "exit_time_days": 0,
+                "risk": "Low",
+                "used_by": "Policies, Audit Logs & Continuity Runs",
+                "replacement": "Local DB file copy / restore",
+                "owner": "Local Host",
+                "exit_plan_ready": 1,
+                "exit_plan_note": f"WAL-mode SQLite file at {self.db_path.name}.",
+            },
+        ]
+
+        model_entries = []
+        for m in ollama_models:
+            name = str(m.get("name") or "").strip()
+            if not name:
+                continue
+            is_embed = "embed" in name.lower()
+            fallback = "None"
+            if not is_embed:
+                others = [c for c in chat_names if c != name]
+                fallback = others[0] if others else "None"
+            size_gb = m.get("size_gb", 0)
+            model_entries.append({
+                "name": name,
+                "layer": "Model",
+                "foreign_reach": "None",
+                "exit_time_days": 0,
+                "risk": "Low",
+                "used_by": "Embeddings / Search" if is_embed else "Local Chat & Auto-Router",
+                "replacement": "Local re-index" if is_embed else fallback,
+                "owner": "Local Ollama",
+                "exit_plan_ready": 1 if (is_embed or fallback != "None") else 0,
+                "exit_plan_note": (
+                    f"Installed locally ({size_gb} GB) in Ollama at 127.0.0.1:11434."
+                ),
+            })
+
+        now = utc_now_iso()
+        with self._lock:
+            existing_names = {
+                str(r[0]) for r in self._conn.execute("SELECT name FROM dependencies").fetchall()
+            }
+            for item in core_entries + model_entries:
+                if item["name"] in existing_names:
+                    continue
+                self._conn.execute(
+                    """
+                    INSERT INTO dependencies (
+                        name, layer, foreign_reach, exit_time_days, risk,
+                        used_by, replacement, owner, exit_plan_ready,
+                        exit_plan_note, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        item["name"],
+                        item["layer"],
+                        item["foreign_reach"],
+                        item["exit_time_days"],
+                        item["risk"],
+                        item["used_by"],
+                        item["replacement"],
+                        item["owner"],
+                        item["exit_plan_ready"],
+                        item["exit_plan_note"],
+                        now,
+                    ),
+                )
+            self._conn.commit()
+            rows = self._conn.execute("SELECT * FROM dependencies ORDER BY id ASC").fetchall()
+            return [dict(r) for r in rows]
 
     # ------------------------------------------------------------------
     # Dashboard & Summary (Strictly Real Data)
@@ -157,7 +292,7 @@ class ChimeraSovereignStorageHandler:
         with self._lock:
             deps = [dict(r) for r in self._conn.execute("SELECT * FROM dependencies ORDER BY id").fetchall()]
             policies = [dict(r) for r in self._conn.execute("SELECT * FROM policies ORDER BY id").fetchall()]
-            logs = [dict(r) for r in self._conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 200").fetchall()]
+            logs = [dict(r) for r in self._conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 500").fetchall()]
             dismissed = {r[0] for r in self._conn.execute("SELECT alert_key FROM dismissed_alerts").fetchall()}
 
         total_deps = len(deps)
@@ -168,10 +303,21 @@ class ChimeraSovereignStorageHandler:
         total_reqs = len(logs)
         sovereign_reqs = sum(1 for log in logs if log["sovereign"] and log["policy_decision"] != "Blocked")
         blocked_reqs = sum(1 for log in logs if log["policy_decision"] == "Blocked")
+        masked_reqs = sum(1 for log in logs if log["policy_decision"] == "Masked")
+        non_blocked_latencies = [int(log["latency_ms"]) for log in logs if log["latency_ms"] > 0 and log["policy_decision"] != "Blocked"]
+        avg_latency_ms = round(sum(non_blocked_latencies) / len(non_blocked_latencies)) if non_blocked_latencies else None
         sovereign_pct = round((sovereign_reqs / total_reqs) * 100) if total_reqs else None
 
         # Only build real traffic buckets from actual logged requests.
         traffic_buckets = self._build_traffic_buckets(logs)
+        recent_requests = logs[:8]
+        activity_events = [
+            {
+                "timestamp": log["timestamp"],
+                "blocked": str(log.get("policy_decision", "")) == "Blocked",
+            }
+            for log in logs
+        ]
 
         # Real per-model latency summary computed strictly from audit_logs.
         model_stats: dict[str, dict[str, Any]] = {}
@@ -202,6 +348,10 @@ class ChimeraSovereignStorageHandler:
             "total_policies": total_policies,
             "total_requests": total_reqs,
             "blocked_requests": blocked_reqs,
+            "masked_requests": masked_reqs,
+            "avg_latency_ms": avg_latency_ms,
+            "recent_requests": recent_requests,
+            "activity_events": activity_events,
             "sovereign_pct": sovereign_pct,
             "traffic_buckets": traffic_buckets,
             "model_activity": model_activity,

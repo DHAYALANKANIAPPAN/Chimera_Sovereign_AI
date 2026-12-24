@@ -13,10 +13,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chimera Sovereign AI</title>
   <link rel="icon" type="image/svg+xml" href="assets/chimera_brand_mark.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="chimera_workspace_theme.css?v=9" />
+  <link rel="stylesheet" href="chimera_workspace_theme.css?v=14" />
 </head>
 <body>
   <div class="shell">
@@ -55,7 +52,8 @@
         </div>
       </div>
 
-      <nav class="nav-list">
+      <nav class="nav-list" id="sidebarNavList">
+        <span class="nav-active-pill" id="navActivePill" aria-hidden="true"></span>
         <button class="nav-item active" data-nav="dashboard" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
           <span>Dashboard</span>
@@ -113,60 +111,91 @@
 
         <div class="topbar-right">
           <input class="search-input" id="globalSearch" type="search" placeholder="Filter tables & models…" aria-label="Filter items" />
-          <button class="btn-secondary btn-sm" id="refreshBtn" type="button">Refresh</button>
           <button class="btn-primary" id="topbarActionBtn" type="button">+ Add Dependency</button>
         </div>
       </header>
 
       <main class="content" id="contentArea">
-        <!-- 1. DASHBOARD VIEW -->
+        <!-- 1. DASHBOARD VIEW (Executive Summary Layout — 100% Real SQLite & Host Data) -->
         <section class="view" id="view-dashboard">
           <div class="kpi-grid">
             <div class="kpi-card highlight">
-              <div class="kpi-label">Local Models Ready</div>
-              <div class="kpi-value"><span id="kpiScore" style="font-size:32px;color:var(--ink);font-weight:800;">0</span> <span id="kpiScoreTotal">/ 0</span></div>
-              <div class="kpi-note warn" id="kpiScoreNote">Compared against models.txt</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">AI Requests Logged</div>
+              <div class="kpi-label">Total Requests</div>
               <div class="kpi-value" id="kpiRequests">0</div>
-              <div class="kpi-note" id="kpiBlockedNote">0 blocked · real SQLite count</div>
+              <div class="kpi-note" id="kpiRequestsNote">Logged locally in SQLite</div>
             </div>
             <div class="kpi-card">
-              <div class="kpi-label">Sovereign Traffic Share</div>
-              <div class="kpi-value" id="kpiSovereignPct">—</div>
-              <div class="progress-track"><div class="progress-fill" id="kpiSovereignBar" style="width:0%;"></div></div>
+              <div class="kpi-label">Avg Response Time</div>
+              <div class="kpi-value" id="kpiAvgLatency">—</div>
+              <div class="kpi-note" id="kpiLatencyNote">Non-blocked local inference</div>
             </div>
             <div class="kpi-card">
-              <div class="kpi-label">Dependencies With Exit Plan</div>
-              <div class="kpi-value"><span id="kpiExitReady" style="font-size:30px;color:var(--ink);font-weight:800;">0</span> <span id="kpiExitTotal">/ 0</span></div>
-              <div class="kpi-note" id="kpiExitGap">No dependencies added yet</div>
+              <div class="kpi-label">Masked Prompts</div>
+              <div class="kpi-value" id="kpiMasked">0</div>
+              <div class="kpi-note warn" id="kpiMaskedNote">PII redacted before send</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Blocked Prompts</div>
+              <div class="kpi-value" id="kpiBlocked">0</div>
+              <div class="kpi-note" id="kpiBlockedNote">Stopped by active policy</div>
             </div>
           </div>
 
-          <div class="dash-grid">
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <h2 class="card-title">Logged Request Traffic</h2>
-                  <p class="card-sub">Only real requests sent through Model Gateway appear here</p>
-                </div>
-                <div class="chart-legend">
-                  <span><span class="legend-swatch" style="background:var(--sov);"></span>Sovereign</span>
-                  <span><span class="legend-swatch" style="background:var(--brand);"></span>External / Blocked</span>
-                </div>
-              </div>
-              <div class="traffic-chart" id="trafficChart"></div>
+          <div class="dash-status-strip" id="dashStatusStrip">
+            <div class="dash-status-chip">
+              <span class="status-dot" id="dashOllamaDot"></span>
+              <span id="dashOllamaStatus">Ollama: Checking…</span>
             </div>
+            <div class="dash-status-chip">
+              <span class="dash-status-label">Loaded in RAM:</span>
+              <code id="dashLoadedModel">Idle</code>
+            </div>
+            <div class="dash-status-chip">
+              <span class="dash-status-label">Queue:</span>
+              <strong id="dashQueueState">Idle</strong>
+            </div>
+            <div class="dash-status-chip dash-status-right">
+              <span class="dash-status-label">Models Ready:</span>
+              <strong id="kpiScore">0</strong><span id="kpiScoreTotal" style="color:var(--ink-3);">/ 0</span>
+            </div>
+          </div>
 
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <h2 class="card-title">Live System Alerts</h2>
-                  <p class="card-sub" id="openAlertCount">Checking…</p>
+          <div class="card">
+            <div class="card-head" style="flex-wrap:wrap;gap:12px;">
+              <div>
+                <h2 class="card-title">Local Request Activity</h2>
+                <p class="card-sub" id="dashChartSub">Grouped served vs blocked requests over the last 7 days</p>
+              </div>
+              <div class="dash-chart-controls">
+                <div class="chart-legend">
+                  <span><span class="legend-swatch" style="background:var(--brand);"></span>Served</span>
+                  <span><span class="legend-swatch" style="background:var(--danger);"></span>Blocked</span>
+                </div>
+                <div class="dash-range-switch" id="dashRangeSwitch" role="tablist" aria-label="Activity range">
+                  <span class="dash-range-pill" id="dashRangePill" aria-hidden="true"></span>
+                  <button class="dash-range-btn" data-range="today" role="tab" aria-selected="false" type="button">Today</button>
+                  <button class="dash-range-btn active" data-range="7d" role="tab" aria-selected="true" type="button">7 Days</button>
+                  <button class="dash-range-btn" data-range="30d" role="tab" aria-selected="false" type="button">30 Days</button>
                 </div>
               </div>
-              <div class="alert-list" id="alertsList"></div>
+            </div>
+            <div class="ts-chart-wrap" id="trafficChart"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Recent Requests</h2>
+                <p class="card-sub">Latest real entries from local SQLite audit log</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Time</th><th>Model</th><th>Category</th><th>Policy Action</th><th>Latency</th></tr>
+                </thead>
+                <tbody id="recentRequestsBody"></tbody>
+              </table>
             </div>
           </div>
 
@@ -181,29 +210,43 @@
           </div>
         </section>
 
-        <!-- 2. AI WORKSPACE VIEW (History rail + Claude-style centered chat + snow cap + attach + model + voice) -->
+        <!-- 2. AI WORKSPACE VIEW (Collapsible left chat drawer + Claude-style centered chat + snow cap + attach + segmented model switcher + voice) -->
         <section class="view workspace-view claude-font hidden" id="view-workspace">
-          <div class="ws-layout">
-            <!-- Inner left rail: fills empty space with New Chat + saved Chat History -->
-            <aside class="ws-history-rail" aria-label="Workspace chat history">
-              <button class="ws-new-chat-btn" id="wsClearBtn" type="button">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                <span>New Chat</span>
-              </button>
+          <div class="ws-layout" id="wsLayout">
+            <!-- Nested left chat drawer immediately right of main sidebar -->
+            <aside class="ws-history-rail" id="wsHistoryRail" aria-label="Workspace chat history">
+              <div class="ws-rail-top">
+                <button class="ws-new-chat-btn" id="wsClearBtn" type="button">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  <span>New Chat</span>
+                </button>
+                <button class="ws-rail-collapse-btn" id="wsHistoryToggleBtn" type="button" title="Collapse chat panel" aria-label="Collapse chat panel" aria-expanded="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+                </button>
+              </div>
+              <div class="ws-history-search-wrap">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input class="ws-history-search" id="wsHistorySearch" type="search" placeholder="Search chats…" aria-label="Search recent chats" />
+              </div>
               <div class="ws-history-label">Recent Chats</div>
               <div class="ws-history-list" id="wsHistoryList"></div>
             </aside>
 
             <!-- Main Claude-style calm chat canvas -->
             <div class="ws-main is-empty" id="wsMain">
+              <button class="ws-rail-expand-btn" id="wsHistoryExpandBtn" type="button" title="Open chat history" aria-label="Open chat history">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+                <span>Chats</span>
+              </button>
+
               <div class="ws-thread" id="wsChatThread"></div>
 
               <div class="ws-composer-anchor">
                 <form class="ws-composer-card" id="wsComposerForm">
-                  <!-- Soft frosty snow cap perched on top of composer when Snow is ON -->
+                  <!-- Soft realistic white snow drift perched on top of composer when Snow is ON -->
                   <svg class="composer-snow-cap" viewBox="0 0 600 18" preserveAspectRatio="none" aria-hidden="true">
-                    <path d="M0 16 C28 5, 62 3, 98 9 C132 14, 168 4, 210 6 C250 8, 286 15, 330 8 C374 2, 412 10, 452 7 C498 3, 548 6, 600 15 L600 18 L0 18 Z" fill="#F0F9FF"/>
-                    <path d="M0 16 C28 5, 62 3, 98 9 C132 14, 168 4, 210 6 C250 8, 286 15, 330 8 C374 2, 412 10, 452 7 C498 3, 548 6, 600 15" stroke="#BAE6FD" stroke-width="1.6" fill="none"/>
+                    <path d="M0 16 C28 5, 62 3, 98 9 C132 14, 168 4, 210 6 C250 8, 286 15, 330 8 C374 2, 412 10, 452 7 C498 3, 548 6, 600 15 L600 18 L0 18 Z" fill="#FFFFFF"/>
+                    <path d="M0 16 C28 5, 62 3, 98 9 C132 14, 168 4, 210 6 C250 8, 286 15, 330 8 C374 2, 412 10, 452 7 C498 3, 548 6, 600 15" stroke="rgba(148,163,184,0.42)" stroke-width="1.3" fill="none"/>
                   </svg>
 
                   <div class="ws-file-chips hidden" id="wsFileChips"></div>
@@ -216,17 +259,23 @@
                   ></textarea>
 
                   <div class="ws-composer-toolbar">
-                    <div class="ws-tool-group">
+                    <div class="ws-tool-group ws-tool-group-left">
                       <input id="wsFileInput" type="file" multiple class="hidden" aria-hidden="true" />
                       <button class="ws-attach-btn" id="wsAttachBtn" type="button" title="Insert text or code file" aria-label="Insert file">
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                       </button>
                     </div>
 
-                    <div class="ws-tool-group">
-                      <div class="ws-model-pill" title="Select model or Auto Smart Router">
-                        <select id="wsModelSelect" aria-label="Select Workspace model"></select>
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                    <div class="ws-tool-group ws-tool-group-right">
+                      <!-- Animated custom model dropdown (Claude-style popover inside composer) -->
+                      <div class="ws-model-drop" id="wsModelDrop">
+                        <button class="ws-model-drop-btn" id="wsModelDropBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Select Workspace model">
+                          <span id="wsModelDropLabel">Auto</span>
+                          <svg class="ws-drop-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                        </button>
+                        <div class="ws-model-drop-menu" id="wsModelDropMenu" role="listbox" aria-label="Available local models">
+                          <span class="ws-model-drop-pill" id="wsModelDropPill" aria-hidden="true"></span>
+                        </div>
                       </div>
                       <button class="ws-voice-btn" id="wsVoiceBtn" type="button" title="Voice input" aria-label="Start voice input" aria-pressed="false">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -236,27 +285,32 @@
                           <line x1="8" y1="23" x2="16" y2="23"/>
                         </svg>
                       </button>
+                      <button class="ws-stop-btn hidden" id="wsStopBtn" type="button" title="Stop generating" aria-label="Stop generating">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+                      </button>
                       <button class="ws-send-btn" id="wsSendBtn" type="submit" title="Send message" aria-label="Send message">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                       </button>
                     </div>
                   </div>
                 </form>
+                <div class="ws-composer-hint">Enter to send · Shift+Enter for new line · 100% local Ollama</div>
               </div>
             </div>
           </div>
         </section>
 
-        <!-- 3. MODEL GATEWAY VIEW (Governed Prompt Playground + Live 5-Step Request Trace) -->
-        <section class="view claude-font hidden" id="view-gateway">
+        <!-- 3. MODEL GATEWAY VIEW (Exact 2-Column Layout: Governed Prompt Playground + Live 5-Step Request Trace) -->
+        <section class="view hidden" id="view-gateway">
           <div class="gw-playground-grid">
             <!-- Left: Governed Prompt Playground -->
             <div class="card gw-playground-card">
-              <div class="card-head" style="margin-bottom:12px;">
-                <h2 class="card-title" style="font-family:var(--font-sans);">Governed Prompt Playground</h2>
+              <div class="card-head" style="margin-bottom:4px;">
+                <h2 class="card-title">Governed Prompt Playground</h2>
+                <span class="pill sov" id="gatewayActiveSubtitle">Auto Router</span>
               </div>
 
-              <!-- 4 Quick-Test Preset Cards -->
+              <!-- 4 Crisp Preset Cards -->
               <div class="gw-preset-grid" id="gwPresetGrid">
                 <button class="gw-preset-btn" type="button" data-gw-preset="Summarize a customer complaint for account 4421 8890 and email ravi@example.com about a delayed card replacement.">
                   <span class="gw-preset-tag">Personal</span>
@@ -276,35 +330,40 @@
                 </button>
               </div>
 
-              <!-- Smart Auto-Router | Manual Model + Model Dropdown -->
+              <!-- Smart Auto-Router | Manual Model (sliding pill) + Model Dropdown -->
               <div class="gw-router-row">
                 <div class="gw-router-switch" id="gwRouterSwitch" role="group" aria-label="Routing mode">
+                  <span class="gw-router-indicator" id="gwRouterIndicator" aria-hidden="true"></span>
                   <button class="gw-router-btn active" data-route-mode="auto" type="button">Smart Auto-Router</button>
                   <button class="gw-router-btn" data-route-mode="manual" type="button">Manual Model</button>
                 </div>
                 <div class="model-picker">
                   <select id="gatewayModelSelect" aria-label="Select model"></select>
                 </div>
-                <span class="pill sov" id="gatewayActiveSubtitle">Auto</span>
               </div>
 
               <!-- Prompt Box -->
               <form id="gatewayForm" class="gw-prompt-form">
-                <textarea class="gw-prompt-textarea claude-font" id="gatewayInput" rows="3" placeholder="Write a prompt or click a preset above to test policy classification, masking, routing, and SQLite audit logging…"></textarea>
+                <textarea class="gw-prompt-textarea" id="gatewayInput" rows="3" placeholder="Write a prompt or click a preset above to test policy classification, masking, routing, and SQLite audit logging…"></textarea>
                 <div class="gw-prompt-actions">
-                  <span class="card-sub" style="font-family:var(--font-sans);">Ctrl+Enter or Enter to send · Local Ollama (127.0.0.1)</span>
+                  <span class="card-sub">Ctrl+Enter to send · Local Ollama SSE stream</span>
                   <div style="display:flex;gap:8px;align-items:center;">
                     <button class="btn-ghost btn-sm" id="clearChatBtn" type="button">Clear</button>
+                    <button class="btn-secondary btn-sm hidden" id="gatewayStopBtn" type="button">Stop</button>
                     <button class="btn-primary" id="gatewaySendBtn" type="submit">Send</button>
                   </div>
                 </div>
               </form>
 
-              <!-- Response Panel -->
+              <!-- Streamed Response Box -->
               <div class="gw-response-wrap claude-font" id="chatThread"></div>
 
-              <!-- 4-Column Real Metrics Footer -->
+              <!-- 4-Metric Bottom Strip -->
               <div class="gw-metrics-strip">
+                <div class="gw-metric-item">
+                  <span class="gw-metric-label">Time to First Token</span>
+                  <span class="gw-metric-val" id="gwMetricTtft">—</span>
+                </div>
                 <div class="gw-metric-item">
                   <span class="gw-metric-label">Total Latency</span>
                   <span class="gw-metric-val" id="gwMetricLatency">—</span>
@@ -314,28 +373,43 @@
                   <span class="gw-metric-val" id="gwMetricTokens">—</span>
                 </div>
                 <div class="gw-metric-item">
-                  <span class="gw-metric-label">Routed Model</span>
-                  <span class="gw-metric-val" id="gwMetricModel">—</span>
-                </div>
-                <div class="gw-metric-item">
                   <span class="gw-metric-label">Local Cost</span>
                   <span class="gw-metric-val" id="gwMetricCost">₹0.00</span>
                 </div>
               </div>
             </div>
 
-            <!-- Right: Live 5-Step Request Trace -->
+            <!-- Right: Live 5-Step Request Trace (Always Visible, 5 Stacked Cards) -->
             <div class="card gw-trace-card">
               <div class="card-head">
-                <h2 class="card-title" style="font-family:var(--font-sans);">Live 5-Step Request Trace</h2>
-                <span class="pill" id="traceStatusPill">Idle</span>
+                <h2 class="card-title">Live 5-Step Request Trace</h2>
+                <span class="pill" id="traceStatusPill">Pending</span>
               </div>
               <div id="tracePanelBody" class="gw-trace-steps">
-                <div class="card-sub" style="font-family:var(--font-sans);">Send a prompt to inspect live classification, masking, policy check, routing, and SQLite audit logging.</div>
+                <div class="trace-step pending">
+                  <div class="trace-step-head"><span class="trace-step-num">1</span><span class="trace-step-title">Classified</span><span class="trace-step-badge">Pending</span></div>
+                  <div class="trace-step-detail">Waiting for request…</div>
+                </div>
+                <div class="trace-step pending">
+                  <div class="trace-step-head"><span class="trace-step-num">2</span><span class="trace-step-title">Protected</span><span class="trace-step-badge">Pending</span></div>
+                  <div class="trace-step-detail">Waiting for request…</div>
+                </div>
+                <div class="trace-step pending">
+                  <div class="trace-step-head"><span class="trace-step-num">3</span><span class="trace-step-title">Policy Check</span><span class="trace-step-badge">Pending</span></div>
+                  <div class="trace-step-detail">Waiting for request…</div>
+                </div>
+                <div class="trace-step pending">
+                  <div class="trace-step-head"><span class="trace-step-num">4</span><span class="trace-step-title">Routed</span><span class="trace-step-badge">Pending</span></div>
+                  <div class="trace-step-detail">Waiting for request…</div>
+                </div>
+                <div class="trace-step pending">
+                  <div class="trace-step-head"><span class="trace-step-num">5</span><span class="trace-step-title">Logged</span><span class="trace-step-badge">Pending</span></div>
+                  <div class="trace-step-detail">Waiting for request…</div>
+                </div>
               </div>
               <div class="gw-mini-section" style="margin-top:16px;">
                 <div class="gw-mini-title">Measured Model Activity</div>
-                <div id="criticalServicesBody" class="card-sub" style="font-family:var(--font-sans);">No requests logged yet.</div>
+                <div id="criticalServicesBody" class="card-sub">No requests logged yet.</div>
               </div>
             </div>
           </div>
@@ -477,7 +551,7 @@
           <div class="continuity-grid">
             <div class="card" style="display:flex;flex-direction:column;gap:10px;">
               <div class="card-head" style="margin-bottom:4px;">
-                <h2 class="card-title">Scenarios</h2>
+                <h2 class="card-title">Live Health Checks</h2>
               </div>
               <div id="scenarioList" style="display:flex;flex-direction:column;gap:8px;"></div>
             </div>
@@ -486,48 +560,48 @@
               <div class="card">
                 <div class="card-head">
                   <div>
-                    <h2 class="card-title" id="activeScenarioTitle">Select a Scenario</h2>
-                    <p class="card-sub" id="activeScenarioDesc">Runs on a digital twin against your live Dependencies table.</p>
+                    <h2 class="card-title" id="activeScenarioTitle">Select a Check</h2>
+                    <p class="card-sub" id="activeScenarioDesc">Runs live loopback probes against Ollama, SQLite WAL, and local fallback models.</p>
                   </div>
-                  <button class="btn-primary" id="runScenarioBtn" type="button">Run Simulation</button>
+                  <button class="btn-primary" id="runScenarioBtn" type="button">Run Check</button>
                 </div>
 
                 <div class="kpi-grid" style="grid-template-columns:repeat(3, minmax(0, 1fr));">
                   <div class="kpi-card">
-                    <div class="kpi-label">Services Still Running</div>
+                    <div class="kpi-label">Checks Passing</div>
                     <div class="kpi-value" id="simRunningPct">—</div>
                   </div>
                   <div class="kpi-card">
-                    <div class="kpi-label">Est. Recovery Time</div>
+                    <div class="kpi-label">Open Gaps</div>
                     <div class="kpi-value" id="simRecovery">—</div>
                   </div>
                   <div class="kpi-card">
-                    <div class="kpi-label">Risk Exposure</div>
+                    <div class="kpi-label">Runtime Health</div>
                     <div class="kpi-value" id="simExposure">—</div>
                   </div>
                 </div>
               </div>
 
               <div class="card">
-                <div class="card-head"><h2 class="card-title">Run Log (Detect → Contain → Switch → Restore)</h2></div>
+                <div class="card-head"><h2 class="card-title">Live Probe Results</h2></div>
                 <div class="table-wrap">
                   <table>
-                    <thead><tr><th>Time</th><th>Step</th><th>Action</th><th>Result</th></tr></thead>
+                    <thead><tr><th>Latency</th><th>Check</th><th>Measured State</th><th>Status</th></tr></thead>
                     <tbody id="simRunLogBody"></tbody>
                   </table>
                 </div>
               </div>
 
               <div class="card">
-                <div class="card-head"><h2 class="card-title">Gaps to Fix</h2></div>
+                <div class="card-head"><h2 class="card-title">Actionable Gaps</h2></div>
                 <div id="simGapsList"></div>
               </div>
 
               <div class="card">
-                <div class="card-head"><h2 class="card-title">Recent Simulation Runs</h2></div>
+                <div class="card-head"><h2 class="card-title">Saved Check Runs (SQLite)</h2></div>
                 <div class="table-wrap">
                   <table>
-                    <thead><tr><th>Time (UTC)</th><th>Scenario</th><th>Services Running</th><th>Recovery</th><th>Exposure</th></tr></thead>
+                    <thead><tr><th>Time (UTC)</th><th>Check</th><th>Passing</th><th>Gaps</th><th>Health</th></tr></thead>
                     <tbody id="simHistoryBody"></tbody>
                   </table>
                 </div>
@@ -609,9 +683,24 @@
     </form>
   </div>
 
+  <!-- MODAL: Confirm Delete Chat -->
+  <div class="modal-overlay hidden" id="deleteChatModal" role="dialog" aria-modal="true" aria-labelledby="deleteChatTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-head">
+        <h3 id="deleteChatTitle">Delete this chat?</h3>
+        <button class="icon-btn" data-close-modal="deleteChatModal" type="button" aria-label="Close">×</button>
+      </div>
+      <p class="card-sub" id="deleteChatDesc" style="margin:0 0 16px;">This conversation will be removed from your local chat history.</p>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close-modal="deleteChatModal" type="button">Cancel</button>
+        <button class="btn-danger" id="confirmDeleteChatBtn" type="button">Delete</button>
+      </div>
+    </div>
+  </div>
+
   <canvas class="snow-canvas" id="snowCanvas" aria-hidden="true"></canvas>
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="chimera_workspace_controller.js?v=10"></script>
+  <script src="chimera_workspace_controller.js?v=14"></script>
 </body>
 </html>

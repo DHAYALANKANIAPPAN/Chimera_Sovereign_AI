@@ -195,23 +195,24 @@ class ChimeraGatewayAdapter:
         temperature: float = 0.4,
         timeout_sec: float = 180.0,
     ) -> dict[str, Any]:
-        """Execute POST /v1/chat/completions against local Ollama with real timing."""
-        url = f"{self.base_host}/v1/chat/completions"
-        payload = json.dumps({
+        """Execute POST /api/chat (stream=False) with think=false for Qwen3.5 responsiveness."""
+        url = f"{self.base_host}/api/chat"
+        payload_dict: dict[str, Any] = {
             "model": model,
             "messages": messages,
-            "temperature": temperature,
             "stream": False,
-        }).encode("utf-8")
+            "keep_alive": "5m",
+            "options": {"temperature": temperature},
+        }
+        if "qwen3" in model.lower():
+            payload_dict["think"] = False
+        payload = json.dumps(payload_dict).encode("utf-8")
 
         req = urllib.request.Request(
             url,
             data=payload,
             method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": "Bearer ollama",
-            },
+            headers={"Content-Type": "application/json"},
         )
 
         started = time.perf_counter()
@@ -219,15 +220,14 @@ class ChimeraGatewayAdapter:
             with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
                 latency_ms = int((time.perf_counter() - started) * 1000)
-                choices = body.get("choices") or []
-                reply = str((choices[0].get("message") or {}).get("content") or "") if choices else ""
-                usage = body.get("usage") or {}
+                msg = body.get("message") or {}
+                reply = str(msg.get("content") or "")
                 return {
                     "ok": True,
                     "reply": reply or "No text returned from model.",
                     "latency_ms": latency_ms,
-                    "prompt_tokens": int(usage.get("prompt_tokens") or 0),
-                    "completion_tokens": int(usage.get("completion_tokens") or 0),
+                    "prompt_tokens": int(body.get("prompt_eval_count") or 0),
+                    "completion_tokens": int(body.get("eval_count") or 0),
                 }
         except urllib.error.HTTPError as exc:
             latency_ms = int((time.perf_counter() - started) * 1000)
@@ -244,6 +244,77 @@ class ChimeraGatewayAdapter:
                 "status_code": 503,
                 "latency_ms": latency_ms,
                 "error": f"Local Ollama server unreachable at {self.base_host}: {exc}",
+            }
+
+    def chat_stream(
+        self,
+        model: str,
+        messages: list[dict[str, str]],
+        temperature: float = 0.4,
+        timeout_sec: float = 180.0,
+    ):
+        """Yield streamed token chunks from local Ollama POST /api/chat (NDJSON)."""
+        url = f"{self.base_host}/api/chat"
+        payload_dict: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "stream": True,
+            "keep_alive": "5m",
+            "options": {"temperature": temperature},
+        }
+        if "qwen3" in model.lower():
+            payload_dict["think"] = False
+        payload = json.dumps(payload_dict).encode("utf-8")
+
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+
+        started = time.perf_counter()
+        prompt_tokens = 0
+        completion_tokens = 0
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line:
+                        continue
+                    try:
+                        chunk = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if chunk.get("error"):
+                        yield {"type": "error", "error": str(chunk["error"])}
+                        return
+                    msg = chunk.get("message") or {}
+                    token = str(msg.get("content") or "")
+                    if token:
+                        yield {"type": "token", "text": token}
+                    if chunk.get("done"):
+                        prompt_tokens = int(chunk.get("prompt_eval_count") or 0)
+                        completion_tokens = int(chunk.get("eval_count") or 0)
+                        break
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            yield {
+                "type": "done",
+                "latency_ms": latency_ms,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+            }
+        except urllib.error.HTTPError as exc:
+            yield {
+                "type": "error",
+                "error": self._extract_error_detail(exc),
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+            }
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            yield {
+                "type": "error",
+                "error": f"Local Ollama server unreachable at {self.base_host}: {exc}",
+                "latency_ms": int((time.perf_counter() - started) * 1000),
             }
 
     @staticmethod
