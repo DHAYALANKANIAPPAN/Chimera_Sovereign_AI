@@ -13,7 +13,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chimera Sovereign AI</title>
   <link rel="icon" type="image/svg+xml" href="assets/chimera_brand_mark.svg" />
-  <link rel="stylesheet" href="chimera_workspace_theme.css?v=25" />
+  <link rel="stylesheet" href="chimera_workspace_theme.css?v=26" />
 </head>
 <body>
   <div class="shell">
@@ -248,17 +248,17 @@
                     aria-label="Message AI Workspace"
                   ></textarea>
 
-                  <div class="ws-composer-toolbar">
-                    <div class="ws-tool-group ws-tool-group-left">
+                  <div class="ws-composer-toolbar" style="justify-content:flex-end;">
+                    <div class="ws-tool-group ws-tool-group-left hidden" aria-hidden="true">
                       <input id="wsFileInput" type="file" multiple accept=".txt,.md,.markdown,.csv,.tsv,.json,.py,.go,.sql,.html,.htm,.css,.svg,.js,.mjs,.ts,.tsx,.jsx,.yaml,.yml,.toml,.ini,.sh,.xml,.log" class="hidden" aria-hidden="true" />
-                      <button class="ws-attach-btn" id="wsAttachBtn" type="button" title="Attach local text or code file" aria-label="Attach file">
+                      <button class="ws-attach-btn hidden" id="wsAttachBtn" type="button" title="Attach local text or code file" aria-label="Attach file">
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                       </button>
                     </div>
 
                     <div class="ws-tool-group ws-tool-group-right">
-                      <!-- Animated custom model dropdown (Claude-style popover inside composer) -->
-                      <div class="ws-model-drop" id="wsModelDrop">
+                      <!-- Animated custom model dropdown (kept hidden so JS stays intact) -->
+                      <div class="ws-model-drop hidden" id="wsModelDrop" aria-hidden="true">
                         <button class="ws-model-drop-btn" id="wsModelDropBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Select Workspace model">
                           <span id="wsModelDropLabel">Auto</span>
                           <svg class="ws-drop-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
@@ -267,7 +267,7 @@
                           <span class="ws-model-drop-pill" id="wsModelDropPill" aria-hidden="true"></span>
                         </div>
                       </div>
-                      <button class="ws-voice-btn" id="wsVoiceBtn" type="button" title="Voice input" aria-label="Start voice input" aria-pressed="false">
+                      <button class="ws-voice-btn hidden" id="wsVoiceBtn" type="button" title="Voice input" aria-label="Start voice input" aria-pressed="false" aria-hidden="true">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                           <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
                           <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
@@ -866,6 +866,6 @@
   </div>
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="chimera_workspace_controller.js?v=25"></script>
+  <script src="chimera_workspace_controller.js?v=26"></script>
 </body>
 </html>
