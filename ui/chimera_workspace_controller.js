@@ -152,9 +152,10 @@
           const langSpan = document.createElement('span');
           langSpan.textContent = lang;
           const copyBtn = document.createElement('button');
-          copyBtn.className = 'btn-ghost btn-sm';
+          copyBtn.className = 'code-copy-btn';
           copyBtn.dataset.copyCode = '1';
           copyBtn.type = 'button';
+          copyBtn.title = 'Copy code';
           copyBtn.textContent = 'Copy';
           head.append(langSpan, copyBtn);
 
@@ -528,6 +529,7 @@
     constructor(elucidator) {
       this.elucidator = elucidator;
       this.toastTimer = null;
+      this.speakingIdx = null;
       this.el = {
         sidebar: document.getElementById('sidebar'),
         sidebarCloseBtn: document.getElementById('sidebarCloseBtn'),
@@ -585,6 +587,7 @@
         wsHistoryExpandBtn: document.getElementById('wsHistoryExpandBtn'),
         wsHistorySearch: document.getElementById('wsHistorySearch'),
         wsHistoryList: document.getElementById('wsHistoryList'),
+        wsHistoryPill: document.getElementById('wsHistoryPill'),
         wsMain: document.getElementById('wsMain'),
         wsClearBtn: document.getElementById('wsClearBtn'),
         wsChatThread: document.getElementById('wsChatThread'),
@@ -645,6 +648,7 @@
 
         // Continuity
         scenarioList: document.getElementById('scenarioList'),
+        scenarioActivePill: document.getElementById('scenarioActivePill'),
         activeScenarioTitle: document.getElementById('activeScenarioTitle'),
         activeScenarioDesc: document.getElementById('activeScenarioDesc'),
         runScenarioBtn: document.getElementById('runScenarioBtn'),
@@ -694,8 +698,70 @@
       requestAnimationFrame(() => {
         this.syncNavPill();
         if (viewName === 'dashboard') this.syncDashRangePill();
+        if (viewName === 'workspace') this.syncWsHistoryPill();
         if (viewName === 'gateway') this.syncGwRouterPill();
+        if (viewName === 'continuity') this.syncScenarioPill();
       });
+    }
+
+    _makeSvgIcon(paths, size = 15) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('width', String(size));
+      svg.setAttribute('height', String(size));
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '1.9');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      for (const spec of paths) {
+        const el = document.createElementNS('http://www.w3.org/2000/svg', spec.tag);
+        for (const [k, v] of Object.entries(spec.attrs)) {
+          el.setAttribute(k, String(v));
+        }
+        svg.appendChild(el);
+      }
+      return svg;
+    }
+
+    syncWsHistoryPill() {
+      const list = this.el.wsHistoryList;
+      const pill = this.el.wsHistoryPill;
+      if (!list || !pill) return;
+      const active = list.querySelector('.ws-history-item.active');
+      if (!active || active.offsetHeight === 0) {
+        list.classList.remove('pill-ready');
+        return;
+      }
+      pill.style.height = `${active.offsetHeight}px`;
+      pill.style.transform = `translate3d(0, ${active.offsetTop}px, 0)`;
+      list.classList.add('pill-ready');
+    }
+
+    syncScenarioPill() {
+      const list = this.el.scenarioList;
+      const pill = this.el.scenarioActivePill;
+      if (!list || !pill) return;
+      const active = list.querySelector('.scenario-btn.active');
+      if (!active || active.offsetHeight === 0) {
+        list.classList.remove('pill-ready');
+        return;
+      }
+      pill.style.height = `${active.offsetHeight}px`;
+      pill.style.transform = `translate3d(0, ${active.offsetTop}px, 0)`;
+      list.classList.add('pill-ready');
+    }
+
+    syncWsDropDirection() {
+      const wrap = this.el.wsModelDrop;
+      const btn = this.el.wsModelDropBtn;
+      if (!wrap || !btn) return;
+      const rect = btn.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const spaceAbove = rect.top;
+      const shouldOpenUp = spaceBelow < 270 && spaceAbove > spaceBelow;
+      wrap.classList.toggle('open-up', shouldOpenUp);
     }
 
     syncNavPill() {
@@ -1202,10 +1268,13 @@
 
     renderWorkspaceHistory(sessions, activeSessionId, query = '') {
       const container = this.el.wsHistoryList;
+      const pill = this.el.wsHistoryPill;
       container.replaceChildren();
+      if (pill) container.appendChild(pill);
       const q = String(query || '').trim().toLowerCase();
       const filtered = sessions.filter((s) => !q || String(s.title || '').toLowerCase().includes(q));
       if (!filtered.length) {
+        container.classList.remove('pill-ready');
         const empty = document.createElement('div');
         empty.className = 'card-sub';
         empty.style.padding = '8px 6px';
@@ -1235,6 +1304,7 @@
         row.append(title, del);
         container.appendChild(row);
       }
+      requestAnimationFrame(() => this.syncWsHistoryPill());
     }
 
     renderWorkspaceFiles(files) {
@@ -1337,20 +1407,73 @@
           const actions = document.createElement('div');
           actions.className = 'ws-reply-actions';
 
+          // 1. Copy
           const copyBtn = document.createElement('button');
           copyBtn.type = 'button';
-          copyBtn.className = 'ws-action-btn';
+          copyBtn.className = 'ws-icon-action';
           copyBtn.dataset.wsCopy = String(idx);
-          copyBtn.textContent = 'Copy';
+          copyBtn.title = 'Copy reply';
+          copyBtn.setAttribute('aria-label', 'Copy reply');
+          copyBtn.appendChild(this._makeSvgIcon([
+            { tag: 'rect', attrs: { x: 9, y: 9, width: 13, height: 13, rx: 2, ry: 2 } },
+            { tag: 'path', attrs: { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' } },
+          ]));
 
+          // 2. Read Aloud / Speaker
+          const speakBtn = document.createElement('button');
+          speakBtn.type = 'button';
+          speakBtn.className = `ws-icon-action${this.speakingIdx === idx ? ' speaking' : ''}`;
+          speakBtn.dataset.wsSpeak = String(idx);
+          speakBtn.title = this.speakingIdx === idx ? 'Stop reading' : 'Read aloud';
+          speakBtn.setAttribute('aria-label', speakBtn.title);
+          speakBtn.appendChild(this._makeSvgIcon([
+            { tag: 'polygon', attrs: { points: '11 5 6 9 2 9 2 15 6 15 11 19 11 5' } },
+            { tag: 'path', attrs: { d: 'M15.54 8.46a5 5 0 0 1 0 7.07' } },
+            { tag: 'path', attrs: { d: 'M19.07 4.93a10 10 0 0 1 0 14.14' } },
+          ]));
+
+          // 3. Thumbs Up
+          const upBtn = document.createElement('button');
+          upBtn.type = 'button';
+          upBtn.className = `ws-icon-action${m.rating === 'up' ? ' active' : ''}`;
+          upBtn.dataset.wsVote = 'up';
+          upBtn.dataset.wsIdx = String(idx);
+          upBtn.title = 'Good response';
+          upBtn.setAttribute('aria-label', 'Good response');
+          upBtn.setAttribute('aria-pressed', String(m.rating === 'up'));
+          upBtn.appendChild(this._makeSvgIcon([
+            { tag: 'path', attrs: { d: 'M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14z' } },
+            { tag: 'path', attrs: { d: 'M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3' } },
+          ]));
+
+          // 4. Thumbs Down
+          const downBtn = document.createElement('button');
+          downBtn.type = 'button';
+          downBtn.className = `ws-icon-action${m.rating === 'down' ? ' active' : ''}`;
+          downBtn.dataset.wsVote = 'down';
+          downBtn.dataset.wsIdx = String(idx);
+          downBtn.title = 'Needs improvement';
+          downBtn.setAttribute('aria-label', 'Needs improvement');
+          downBtn.setAttribute('aria-pressed', String(m.rating === 'down'));
+          downBtn.appendChild(this._makeSvgIcon([
+            { tag: 'path', attrs: { d: 'M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3H10z' } },
+            { tag: 'path', attrs: { d: 'M17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17' } },
+          ]));
+
+          // 5. Regenerate
           const regenBtn = document.createElement('button');
           regenBtn.type = 'button';
-          regenBtn.className = 'ws-action-btn';
+          regenBtn.className = 'ws-icon-action';
           regenBtn.dataset.wsRegen = String(idx);
           regenBtn.disabled = isBusy;
-          regenBtn.textContent = 'Regenerate';
+          regenBtn.title = 'Regenerate reply';
+          regenBtn.setAttribute('aria-label', 'Regenerate reply');
+          regenBtn.appendChild(this._makeSvgIcon([
+            { tag: 'polyline', attrs: { points: '23 4 23 10 17 10' } },
+            { tag: 'path', attrs: { d: 'M20.49 15a9 9 0 1 1-2.12-9.36L23 10' } },
+          ]));
 
-          actions.append(copyBtn, regenBtn);
+          actions.append(copyBtn, speakBtn, upBtn, downBtn, regenBtn);
           bubble.appendChild(actions);
         }
 
@@ -1678,7 +1801,9 @@
 
     renderContinuity(scenarios, runs, activeScenarioId, activeResult) {
       const listEl = this.el.scenarioList;
+      const pill = this.el.scenarioActivePill;
       listEl.replaceChildren();
+      if (pill) listEl.appendChild(pill);
       for (const s of scenarios) {
         const btn = document.createElement('button');
         btn.className = `scenario-btn${s.id === activeScenarioId ? ' active' : ''}`;
@@ -1696,6 +1821,7 @@
         btn.append(nameEl, descEl);
         listEl.appendChild(btn);
       }
+      requestAnimationFrame(() => this.syncScenarioPill());
 
       const active = scenarios.find((s) => s.id === activeScenarioId) || scenarios[0];
       if (active) {
@@ -1904,6 +2030,11 @@
       window.addEventListener('resize', () => {
         this.view.syncNavPill();
         this.view.syncDashRangePill();
+        this.view.syncWsHistoryPill();
+        this.view.syncScenarioPill();
+        if (this.view.el.wsModelDrop?.classList.contains('open')) {
+          this.view.syncWsDropDirection();
+        }
         this.view.syncGwRouterPill();
       }, { passive: true });
       await this.refreshAll();
@@ -2225,16 +2356,20 @@
         if (this.wsAbort) this.wsAbort.abort();
       });
       const closeWsModelDrop = () => {
-        el.wsModelDrop?.classList.remove('open');
-        el.wsMain?.classList.remove('drop-open');
+        el.wsModelDrop?.classList.remove('open', 'open-up');
         el.wsModelDropBtn?.setAttribute('aria-expanded', 'false');
       };
       el.wsModelDropBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const isOpen = el.wsModelDrop.classList.toggle('open');
-        el.wsMain?.classList.toggle('drop-open', isOpen);
-        el.wsModelDropBtn.setAttribute('aria-expanded', String(isOpen));
-        if (isOpen) requestAnimationFrame(() => this.view.syncWsDropPill());
+        const willOpen = !el.wsModelDrop.classList.contains('open');
+        if (willOpen) {
+          this.view.syncWsDropDirection();
+          el.wsModelDrop.classList.add('open');
+          el.wsModelDropBtn.setAttribute('aria-expanded', 'true');
+          requestAnimationFrame(() => this.view.syncWsDropPill());
+        } else {
+          closeWsModelDrop();
+        }
       });
       el.wsModelDropMenu.addEventListener('mouseover', (e) => {
         const opt = e.target.closest('.ws-model-opt');
@@ -2308,14 +2443,84 @@
         const copyBtn = e.target.closest('[data-copy-code]');
         if (copyBtn) {
           const code = copyBtn.closest('.code-block')?.querySelector('code')?.textContent || '';
-          try { await navigator.clipboard.writeText(code); this.view.toast('Code copied'); } catch {}
+          try {
+            await navigator.clipboard.writeText(code);
+            copyBtn.classList.add('copied');
+            copyBtn.replaceChildren(
+              this.view._makeSvgIcon([{ tag: 'polyline', attrs: { points: '20 6 9 17 4 12' } }], 13),
+              document.createTextNode('Copied!')
+            );
+            clearTimeout(copyBtn._copyTimer);
+            copyBtn._copyTimer = setTimeout(() => {
+              copyBtn.classList.remove('copied');
+              copyBtn.textContent = 'Copy';
+            }, 1800);
+          } catch {}
           return;
         }
         const wsCopy = e.target.closest('[data-ws-copy]');
         if (wsCopy) {
           const idx = Number(wsCopy.dataset.wsCopy);
           const content = this.wsMessages[idx]?.content || '';
-          try { await navigator.clipboard.writeText(content); this.view.toast('Reply copied'); } catch {}
+          try {
+            await navigator.clipboard.writeText(content);
+            wsCopy.classList.add('copied');
+            wsCopy.replaceChildren(
+              this.view._makeSvgIcon([{ tag: 'polyline', attrs: { points: '20 6 9 17 4 12' } }], 15)
+            );
+            clearTimeout(wsCopy._copyTimer);
+            wsCopy._copyTimer = setTimeout(() => {
+              wsCopy.classList.remove('copied');
+              wsCopy.replaceChildren(this.view._makeSvgIcon([
+                { tag: 'rect', attrs: { x: 9, y: 9, width: 13, height: 13, rx: 2, ry: 2 } },
+                { tag: 'path', attrs: { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' } },
+              ]));
+            }, 1600);
+          } catch {}
+          return;
+        }
+        const wsSpeak = e.target.closest('[data-ws-speak]');
+        if (wsSpeak) {
+          const idx = Number(wsSpeak.dataset.wsSpeak);
+          const synth = window.speechSynthesis;
+          if (!synth) {
+            this.view.toast('Read aloud is not supported in this browser.');
+            return;
+          }
+          if (this.view.speakingIdx === idx) {
+            synth.cancel();
+            this.view.speakingIdx = null;
+            this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, this.isBusy);
+            return;
+          }
+          synth.cancel();
+          const text = (this.wsMessages[idx]?.content || '').replace(/```[\s\S]*?```/g, ' ').replace(/[*`#]/g, '').trim();
+          if (!text) return;
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.onend = () => {
+            this.view.speakingIdx = null;
+            this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, this.isBusy);
+          };
+          utter.onerror = () => {
+            this.view.speakingIdx = null;
+            this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, this.isBusy);
+          };
+          this.view.speakingIdx = idx;
+          this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, this.isBusy);
+          synth.speak(utter);
+          return;
+        }
+        const wsVote = e.target.closest('[data-ws-vote]');
+        if (wsVote) {
+          const idx = Number(wsVote.dataset.wsIdx);
+          const vote = wsVote.dataset.wsVote;
+          const msg = this.wsMessages[idx];
+          if (!msg) return;
+          msg.rating = msg.rating === vote ? null : vote;
+          if (this.wsSessionId) {
+            this.history.upsert(this.wsSessionId, this.wsMessages, 'chat');
+          }
+          this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, this.isBusy);
           return;
         }
         const wsRegen = e.target.closest('[data-ws-regen]');
@@ -2603,8 +2808,7 @@
       });
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
-          el.wsModelDrop?.classList.remove('open');
-          el.wsMain?.classList.remove('drop-open');
+          el.wsModelDrop?.classList.remove('open', 'open-up');
           el.wsModelDropBtn?.setAttribute('aria-expanded', 'false');
           document.querySelectorAll('.modal-overlay').forEach((m) => m.classList.add('hidden'));
         }

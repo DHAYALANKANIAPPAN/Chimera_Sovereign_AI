@@ -13,7 +13,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chimera Sovereign AI</title>
   <link rel="icon" type="image/svg+xml" href="assets/chimera_brand_mark.svg" />
-  <link rel="stylesheet" href="chimera_workspace_theme.css?v=15" />
+  <link rel="stylesheet" href="chimera_workspace_theme.css?v=16" />
 </head>
 <body>
   <div class="shell">
@@ -229,7 +229,9 @@
                 <input class="ws-history-search" id="wsHistorySearch" type="search" placeholder="Search chats…" aria-label="Search recent chats" />
               </div>
               <div class="ws-history-label">Recent Chats</div>
-              <div class="ws-history-list" id="wsHistoryList"></div>
+              <div class="ws-history-list" id="wsHistoryList">
+                <span class="ws-history-pill" id="wsHistoryPill" aria-hidden="true"></span>
+              </div>
             </aside>
 
             <!-- Main Claude-style calm chat canvas -->
@@ -294,7 +296,6 @@
                     </div>
                   </div>
                 </form>
-                <div class="ws-composer-hint">Enter to send · Shift+Enter for new line · 100% local Ollama</div>
               </div>
             </div>
           </div>
@@ -553,7 +554,9 @@
               <div class="card-head" style="margin-bottom:4px;">
                 <h2 class="card-title">Live Health Checks</h2>
               </div>
-              <div id="scenarioList" style="display:flex;flex-direction:column;gap:8px;"></div>
+              <div id="scenarioList" class="scenario-list">
+                <span class="scenario-active-pill" id="scenarioActivePill" aria-hidden="true"></span>
+              </div>
             </div>
 
             <div style="display:flex;flex-direction:column;gap:16px;">
@@ -701,6 +704,6 @@
   <canvas class="snow-canvas" id="snowCanvas" aria-hidden="true"></canvas>
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="chimera_workspace_controller.js?v=15"></script>
+  <script src="chimera_workspace_controller.js?v=16"></script>
 </body>
 </html>
