@@ -791,7 +791,16 @@
     showView(viewName) {
       const meta = VIEW_META[viewName] || VIEW_META.dashboard;
       this.el.navItems.forEach((btn) => btn.classList.toggle('active', btn.dataset.nav === viewName));
-      Object.entries(this.el.views).forEach(([key, sec]) => sec.classList.toggle('hidden', key !== viewName));
+      Object.entries(this.el.views).forEach(([key, sec]) => {
+        const isTarget = key === viewName;
+        const wasHidden = sec.classList.contains('hidden');
+        sec.classList.toggle('hidden', !isTarget);
+        if (isTarget && wasHidden) {
+          sec.classList.remove('view-entering');
+          void sec.offsetWidth;
+          sec.classList.add('view-entering');
+        }
+      });
       this.el.topbarTitle.textContent = meta.title;
       this.el.topbarSub.textContent = meta.sub;
       this.el.topbarActionBtn.textContent = meta.cta;
@@ -1665,6 +1674,37 @@
       }
     }
 
+    _renderUserBubbleContent(rawText, container) {
+      container.replaceChildren();
+      const normalized = String(rawText || '').replaceAll('\r\n', '\n');
+      const parts = normalized.split(/```/);
+      for (let i = 0; i < parts.length; i += 1) {
+        if (i % 2 === 1) {
+          const nl = parts[i].indexOf('\n');
+          const lang = (nl >= 0 ? parts[i].slice(0, nl).trim() : 'text') || 'text';
+          const codeStr = (nl >= 0 ? parts[i].slice(nl + 1) : parts[i]).replace(/\n$/, '');
+          const block = document.createElement('div');
+          block.className = 'user-code-block';
+          const head = document.createElement('div');
+          head.className = 'user-code-lang';
+          head.textContent = lang;
+          const pre = document.createElement('pre');
+          const codeEl = document.createElement('code');
+          codeEl.textContent = codeStr;
+          pre.appendChild(codeEl);
+          block.append(head, pre);
+          container.appendChild(block);
+        } else {
+          const trimmed = parts[i].replace(/^\n+|\n+$/g, '');
+          if (!trimmed) continue;
+          const p = document.createElement('p');
+          p.className = 'user-text-line';
+          p.textContent = trimmed;
+          container.appendChild(p);
+        }
+      }
+    }
+
     _timeGreeting() {
       const h = new Date().getHours();
       if (h < 12) return 'Good morning';
@@ -1701,21 +1741,6 @@
         h2.textContent = `${this._timeGreeting()}, Chimera`;
         row.append(img, h2);
         welcome.appendChild(row);
-
-        const strip = document.createElement('div');
-        strip.className = 'ws-pharma-strip';
-        strip.setAttribute('aria-label', 'Pharma Presets');
-        for (const p of PHARMA_PRESETS) {
-          const chip = document.createElement('button');
-          chip.type = 'button';
-          chip.className = 'ws-pharma-chip';
-          chip.dataset.pharmaId = p.id;
-          chip.title = p.tag;
-          chip.textContent = p.title;
-          strip.appendChild(chip);
-        }
-        welcome.appendChild(strip);
-
         thread.appendChild(welcome);
         return;
       }
@@ -1723,6 +1748,13 @@
       messages.forEach((m, idx) => {
         const row = document.createElement('div');
         row.className = m.role === 'user' ? 'msg-row user' : 'msg-row';
+        row.dataset.wsMsgIdx = String(idx);
+        // Play entry animation only ONCE when a message is newly appended.
+        if (m._animateOnce) {
+          m._animateOnce = false;
+          row.classList.add('ws-msg-enter');
+          row.addEventListener('animationend', () => row.classList.remove('ws-msg-enter'), { once: true });
+        }
 
         if (m.role === 'user') {
           if (this.editingUserIdx === idx) {
@@ -1767,7 +1799,7 @@
 
           const bubble = document.createElement('div');
           bubble.className = 'msg-bubble-user';
-          bubble.textContent = m.display || m.content;
+          this._renderUserBubbleContent(m.display || m.content, bubble);
           row.append(editBtn, bubble);
           thread.appendChild(row);
           return;
@@ -1778,31 +1810,13 @@
         bubble.className = 'ws-reply-clean';
 
         // Collapsible thinking accordion for <think> blocks / deepseek-r1 & /think.
-        if (m.thinking) {
-          const thinkBox = document.createElement('div');
-          const isOpen = Boolean(m.thinkOpen);
-          thinkBox.className = `ws-think-box${isOpen ? ' open' : ''}`;
-          const toggle = document.createElement('button');
-          toggle.type = 'button';
-          toggle.className = 'ws-think-toggle';
-          toggle.dataset.toggleThink = String(idx);
-          toggle.appendChild(this._makeSvgIcon([{ tag: 'polyline', attrs: { points: '9 18 15 12 9 6' } }], 13));
-          toggle.firstChild.classList.add('ws-think-chevron');
-          const lbl = document.createElement('span');
-          lbl.textContent = m.thinkingLive
-            ? 'Thinking…'
-            : `Thought for ${Math.max(1, Math.round(m.thoughtSec || 1))}s`;
-          toggle.appendChild(lbl);
-
-          const body = document.createElement('div');
-          body.className = 'ws-think-body';
-          body.textContent = m.thinking;
-
-          thinkBox.append(toggle, body);
-          bubble.appendChild(thinkBox);
-        }
+        const thinkSlot = document.createElement('div');
+        thinkSlot.dataset.wsThinkSlot = String(idx);
+        this._syncThinkSlot(thinkSlot, m, idx);
+        bubble.appendChild(thinkSlot);
 
         const bodyWrap = document.createElement('div');
+        bodyWrap.dataset.wsBodySlot = String(idx);
         const cleanText = String(m.content || '').replace(/^\s*_Generation stopped\.?_\s*$/i, '').trim();
         const isStopped = Boolean(m.stopped) || /^\s*_Generation stopped\.?_\s*$/i.test(String(m.content || ''));
 
@@ -1931,6 +1945,68 @@
       });
 
       thread.scrollTop = thread.scrollHeight;
+    }
+
+    _syncThinkSlot(slot, m, idx) {
+      if (!slot) return;
+      if (!m.thinking) {
+        slot.replaceChildren();
+        return;
+      }
+      let thinkBox = slot.querySelector('.ws-think-box');
+      if (!thinkBox) {
+        thinkBox = document.createElement('div');
+        thinkBox.className = 'ws-think-box';
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'ws-think-toggle';
+        toggle.dataset.toggleThink = String(idx);
+        const chev = this._makeSvgIcon([{ tag: 'polyline', attrs: { points: '9 18 15 12 9 6' } }], 13);
+        chev.classList.add('ws-think-chevron');
+        const lbl = document.createElement('span');
+        lbl.dataset.thinkLabel = '1';
+        toggle.append(chev, lbl);
+        const body = document.createElement('div');
+        body.className = 'ws-think-body';
+        thinkBox.append(toggle, body);
+        slot.replaceChildren(thinkBox);
+      }
+      thinkBox.classList.toggle('open', Boolean(m.thinkOpen));
+      const lbl = thinkBox.querySelector('[data-think-label]');
+      if (lbl) {
+        lbl.textContent = m.thinkingLive
+          ? 'Thinking…'
+          : `Thought for ${Math.max(1, Math.round(m.thoughtSec || 1))}s`;
+      }
+      const body = thinkBox.querySelector('.ws-think-body');
+      if (body && body.textContent !== m.thinking) {
+        body.textContent = m.thinking;
+      }
+    }
+
+    // Update ONLY the active assistant message node in-place (zero flicker, zero fade restarts).
+    updateStreamingAssistant(idx, m) {
+      const thread = this.el.wsChatThread;
+      if (!thread) return;
+      const nearBottom = (thread.scrollHeight - thread.scrollTop - thread.clientHeight) < 140;
+      const thinkSlot = thread.querySelector(`[data-ws-think-slot="${idx}"]`);
+      const bodySlot = thread.querySelector(`[data-ws-body-slot="${idx}"]`);
+      if (!bodySlot) return;
+
+      this._syncThinkSlot(thinkSlot, m, idx);
+      const cleanText = String(m.content || '').trim();
+      if (cleanText) {
+        this.elucidator.renderToElement(cleanText, bodySlot);
+      } else if (m.pending && !m.thinking) {
+        if (!bodySlot.querySelector('.typing-dots')) {
+          bodySlot.replaceChildren(this._createTypingDots());
+        }
+      } else {
+        bodySlot.replaceChildren();
+      }
+      if (nearBottom) {
+        thread.scrollTop = thread.scrollHeight;
+      }
     }
 
     renderChat(messages, activeModel, isBusy, lastTrace, ttftMs = null) {
@@ -2633,47 +2709,66 @@
         targetMsg.content = trimmedFinal;
       };
 
-      await this.api.streamGateway(
-        {
-          model: modelToUse,
-          messages: historyMsgs,
-          temperature: this.settings.current.temperature,
-          system_prompt: this.settings.current.systemPrompt,
-          allow_think: allowThink,
-        },
-        {
-          signal: this.wsAbort.signal,
-          onEvent: (eventName, data) => {
-            if (eventName === 'thinking') {
-              if (thinkStartedAt === null) thinkStartedAt = performance.now();
-              separateThinking += String(data.text || '');
-              syncParsed();
-              this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
-            } else if (eventName === 'token') {
-              rawBuffer += String(data.text || '');
-              syncParsed();
-              this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, true);
-            } else if (eventName === 'done') {
-              if (thinkStartedAt !== null && thinkEndedAt === null) thinkEndedAt = performance.now();
-              syncParsed();
-              targetMsg.thinkingLive = false;
-              targetMsg.thinkOpen = false;
-              targetMsg.pending = false;
-              targetMsg.model = data.model || modelToUse;
-              targetMsg.blocked = Boolean(data.blocked);
-              targetMsg.latency_ms = data.trace?.latency_ms;
-              this.lastGwTrace = data.trace || null;
-              this.lastGwHash = data.short_hash || '';
-              if (this.lastGwTrace) this.view.renderTrace(this.lastGwTrace, this.lastGwHash);
-            } else if (eventName === 'error') {
-              targetMsg.pending = false;
-              targetMsg.thinkingLive = false;
-              targetMsg.blocked = true;
-              targetMsg.content = `**Workspace Error:** ${data.error || 'Streaming error'}`;
-            }
+      let streamRafId = null;
+      const scheduleStreamPaint = () => {
+        if (streamRafId !== null) return;
+        streamRafId = requestAnimationFrame(() => {
+          streamRafId = null;
+          const idx = this.wsMessages.indexOf(targetMsg);
+          if (idx >= 0) {
+            this.view.updateStreamingAssistant(idx, targetMsg);
+          }
+        });
+      };
+
+      try {
+        await this.api.streamGateway(
+          {
+            model: modelToUse,
+            messages: historyMsgs,
+            temperature: this.settings.current.temperature,
+            system_prompt: this.settings.current.systemPrompt,
+            allow_think: allowThink,
           },
+          {
+            signal: this.wsAbort.signal,
+            onEvent: (eventName, data) => {
+              if (eventName === 'thinking') {
+                if (thinkStartedAt === null) thinkStartedAt = performance.now();
+                separateThinking += String(data.text || '');
+                syncParsed();
+                scheduleStreamPaint();
+              } else if (eventName === 'token') {
+                rawBuffer += String(data.text || '');
+                syncParsed();
+                scheduleStreamPaint();
+              } else if (eventName === 'done') {
+                if (thinkStartedAt !== null && thinkEndedAt === null) thinkEndedAt = performance.now();
+                syncParsed();
+                targetMsg.thinkingLive = false;
+                targetMsg.thinkOpen = false;
+                targetMsg.pending = false;
+                targetMsg.model = data.model || modelToUse;
+                targetMsg.blocked = Boolean(data.blocked);
+                targetMsg.latency_ms = data.trace?.latency_ms;
+                this.lastGwTrace = data.trace || null;
+                this.lastGwHash = data.short_hash || '';
+                if (this.lastGwTrace) this.view.renderTrace(this.lastGwTrace, this.lastGwHash);
+              } else if (eventName === 'error') {
+                targetMsg.pending = false;
+                targetMsg.thinkingLive = false;
+                targetMsg.blocked = true;
+                targetMsg.content = `**Workspace Error:** ${data.error || 'Streaming error'}`;
+              }
+            },
+          }
+        );
+      } finally {
+        if (streamRafId !== null) {
+          cancelAnimationFrame(streamRafId);
+          streamRafId = null;
         }
-      );
+      }
 
       syncParsed();
       targetMsg.thinkingLive = false;
@@ -2696,7 +2791,7 @@
       const promptForModel = this.attachments.formatForPrompt(effectiveText);
       const displayText = options.displayLabel || this.attachments.formatDisplayLabel(cleanText);
 
-      this.wsMessages.push({ role: 'user', content: promptForModel, display: displayText });
+      this.wsMessages.push({ role: 'user', content: promptForModel, display: displayText, _animateOnce: true });
       const pending = {
         role: 'assistant',
         model: targetModel,
@@ -2709,9 +2804,13 @@
         stopped: false,
         versions: [],
         activeVersion: 0,
+        _animateOnce: true,
       };
       this.wsMessages.push(pending);
-      if (!options.keepInput) this.view.el.wsInput.value = '';
+      if (!options.keepInput) {
+        this.view.el.wsInput.value = '';
+        this.view.el.wsSendBtn?.classList.remove('is-ready');
+      }
       this.attachments.clear();
       this.view.renderWorkspaceFiles(this.attachments.items);
 
@@ -2966,46 +3065,6 @@
         this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
       });
       el.wsAttachBtn.addEventListener('click', () => el.wsFileInput.click());
-      const closeWsPharma = () => {
-        el.wsPharmaDrop?.classList.remove('open', 'open-down');
-        el.wsPharmaBtn?.setAttribute('aria-expanded', 'false');
-      };
-      const applyPharmaPreset = (presetId) => {
-        const preset = PHARMA_PRESETS.find((p) => p.id === presetId);
-        if (!preset) return;
-        el.wsInput.value = preset.prompt;
-        if (preset.model && (preset.model === 'auto' || this.models.some((m) => m.name === preset.model))) {
-          this.activeModel = preset.model;
-          this.view.renderModels(this.models, this.activeModel, this.searchQuery);
-        }
-        closeWsPharma();
-        el.wsInput.focus();
-        el.wsInput.setSelectionRange(el.wsInput.value.length, el.wsInput.value.length);
-        this.view.toast(`Loaded preset: ${preset.title}`);
-      };
-      el.wsPharmaBtn?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const willOpen = !el.wsPharmaDrop.classList.contains('open');
-        if (willOpen) {
-          this.view.syncPharmaDirection();
-          el.wsPharmaDrop.classList.add('open');
-          el.wsPharmaBtn.setAttribute('aria-expanded', 'true');
-          requestAnimationFrame(() => this.view.syncPharmaPill());
-        } else {
-          closeWsPharma();
-        }
-      });
-      el.wsPharmaMenu?.addEventListener('mouseover', (e) => {
-        const item = e.target.closest('.ws-pharma-item');
-        if (item) this.view.syncPharmaPill(item);
-      });
-      el.wsPharmaMenu?.addEventListener('click', (e) => {
-        const item = e.target.closest('[data-pharma-id]');
-        if (item) applyPharmaPreset(item.dataset.pharmaId);
-      });
-      document.addEventListener('click', (e) => {
-        if (el.wsPharmaDrop && !el.wsPharmaDrop.contains(e.target)) closeWsPharma();
-      });
       el.wsFileInput.addEventListener('change', async (e) => {
         const { added, skipped } = await this.attachments.addFiles(e.target.files);
         el.wsFileInput.value = '';
@@ -3189,7 +3248,10 @@
         this.view.renderSlashMenu([]);
         el.wsInput.focus();
       };
-      el.wsInput.addEventListener('input', updateSlashMenu);
+      el.wsInput.addEventListener('input', () => {
+        el.wsSendBtn?.classList.toggle('is-ready', Boolean(el.wsInput.value.trim()) && !this.isBusy);
+        updateSlashMenu();
+      });
       el.wsSlashMenu?.addEventListener('mouseover', (e) => {
         const btn = e.target.closest('.ws-slash-item');
         if (btn) this.view.syncSlashPill(btn);
@@ -3213,11 +3275,6 @@
         this.view.toast('Chat deleted');
       });
       el.wsChatThread.addEventListener('click', async (e) => {
-        const pharmaChip = e.target.closest('[data-pharma-id]');
-        if (pharmaChip) {
-          applyPharmaPreset(pharmaChip.dataset.pharmaId);
-          return;
-        }
         const openCanvasBtn = e.target.closest('[data-open-canvas]');
         if (openCanvasBtn) {
           const code = openCanvasBtn.closest('.code-block')?.querySelector('code')?.textContent || '';
