@@ -3871,9 +3871,14 @@
       this.connectingFrom = null;
       this.nodeStates = {};
       this.running = false;
+      this.savedFlows = [];
       this.abortController = null;
       this.timerHandle = null;
       this.el = {
+        workspace: document.getElementById('abWorkspace'),
+        togglePaletteBtn: document.getElementById('abTogglePaletteBtn'),
+        toggleInspectorBtn: document.getElementById('abToggleInspectorBtn'),
+        flowSelect: document.getElementById('abFlowSelect'),
         flowName: document.getElementById('abFlowName'),
         counts: document.getElementById('abCounts'),
         datasetNote: document.getElementById('pharmaDatasetNote'),
@@ -3936,6 +3941,29 @@
       });
 
       // Top toolbar
+      this.el.togglePaletteBtn?.addEventListener('click', () => {
+        const collapsed = this.el.workspace?.classList.toggle('palette-collapsed');
+        this.el.togglePaletteBtn.classList.toggle('active', !collapsed);
+        this.el.togglePaletteBtn.setAttribute('aria-pressed', String(!collapsed));
+        setTimeout(() => this.renderEdges(), 240);
+      });
+      this.el.toggleInspectorBtn?.addEventListener('click', () => {
+        const collapsed = this.el.workspace?.classList.toggle('inspector-collapsed');
+        this.el.toggleInspectorBtn.classList.toggle('active', !collapsed);
+        this.el.toggleInspectorBtn.setAttribute('aria-pressed', String(!collapsed));
+        setTimeout(() => this.renderEdges(), 240);
+      });
+      this.el.flowSelect?.addEventListener('change', (e) => {
+        const picked = this.savedFlows.find((f) => String(f.id) === e.target.value || f.name === e.target.value);
+        if (!picked) return;
+        this.flow = JSON.parse(JSON.stringify(picked));
+        this.selectedNodeId = null;
+        this.nodeStates = {};
+        if (this.el.flowName) this.el.flowName.value = this.flow.name || 'Pharma RAG Agent';
+        this.renderCanvas();
+        this.renderSettings();
+        app.view.toast(`Loaded flow: ${this.flow.name}`);
+      });
       this.el.flowName?.addEventListener('input', (e) => { this.flow.name = e.target.value; });
       this.el.saveBtn?.addEventListener('click', () => this.saveFlow());
       this.el.validateBtn?.addEventListener('click', () => this.validateFlow());
@@ -4020,9 +4048,12 @@
         if (flowsRes.ok) {
           const fl = await flowsRes.json();
           if (fl.flows?.length) {
-            this.flow = fl.flows[0];
+            this.savedFlows = fl.flows;
+            const currentMatch = this.savedFlows.find((f) => f.id && f.id === this.flow?.id);
+            this.flow = JSON.parse(JSON.stringify(currentMatch || this.savedFlows[0]));
           }
         }
+        this._renderFlowSelect();
       } catch {
         // Keep current graph on transient error.
       }
@@ -4030,6 +4061,20 @@
       this.renderCanvas();
       this.renderSettings();
       await this.loadTraces();
+    }
+
+    _renderFlowSelect() {
+      const sel = this.el.flowSelect;
+      if (!sel) return;
+      sel.replaceChildren();
+      const list = this.savedFlows.length ? this.savedFlows : [this.flow];
+      for (const f of list) {
+        const opt = document.createElement('option');
+        opt.value = String(f.id || f.name || 'default');
+        opt.textContent = f.name || 'Untitled Flow';
+        opt.selected = (f.id && f.id === this.flow?.id) || (!f.id && f.name === this.flow?.name);
+        sel.appendChild(opt);
+      }
     }
 
     addNode(type, x, y) {
@@ -4162,6 +4207,23 @@
         this.el.nodesLayer.appendChild(card);
       }
 
+      // Dynamically expand scrollable canvas stage & SVG wire layer so no node ever clips.
+      let maxRight = 840;
+      let maxBottom = 460;
+      for (const n of this.flow.nodes) {
+        maxRight = Math.max(maxRight, (Number(n.x) || 0) + 280);
+        maxBottom = Math.max(maxBottom, (Number(n.y) || 0) + 180);
+      }
+      const stageW = Math.max(this.el.canvasWrap?.clientWidth || 720, maxRight + 100);
+      const stageH = Math.max(this.el.canvasWrap?.clientHeight || 500, maxBottom + 100);
+      this.el.nodesLayer.style.width = `${stageW}px`;
+      this.el.nodesLayer.style.height = `${stageH}px`;
+      if (this.el.edgesSvg) {
+        this.el.edgesSvg.style.width = `${stageW}px`;
+        this.el.edgesSvg.style.height = `${stageH}px`;
+        this.el.edgesSvg.setAttribute('viewBox', `0 0 ${stageW} ${stageH}`);
+      }
+
       this.renderEdges();
     }
 
@@ -4183,19 +4245,31 @@
         const p2 = getPortCenter(edge.target, 'in');
         if (!p1 || !p2) continue;
         const dx = Math.max(48, Math.abs(p2.x - p1.x) * 0.5);
+        const dStr = `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`;
+        const disconnect = () => {
+          this.flow.edges = this.flow.edges.filter((e) => e.id !== edge.id);
+          this._updateCounts();
+          this.renderEdges();
+          app.view.toast('Connection removed');
+        };
+        // Invisible wide hit path makes clicking thin wires effortless.
+        const hitEl = document.createElementNS(svgNS, 'path');
+        hitEl.setAttribute('d', dStr);
+        hitEl.setAttribute('class', 'ab-edge-hit');
+        const hitTitle = document.createElementNS(svgNS, 'title');
+        hitTitle.textContent = 'Click to disconnect';
+        hitEl.appendChild(hitTitle);
+        hitEl.addEventListener('click', disconnect);
+
         const pathEl = document.createElementNS(svgNS, 'path');
-        pathEl.setAttribute('d', `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`);
+        pathEl.setAttribute('d', dStr);
         const st = this.nodeStates[edge.target] || '';
         pathEl.setAttribute('class', `ab-edge-path${st ? ` is-${st}` : ''}`);
         const title = document.createElementNS(svgNS, 'title');
         title.textContent = 'Click to disconnect';
         pathEl.appendChild(title);
-        pathEl.addEventListener('click', () => {
-          this.flow.edges = this.flow.edges.filter((e) => e.id !== edge.id);
-          this._updateCounts();
-          this.renderEdges();
-        });
-        this.el.edgesSvg.appendChild(pathEl);
+        pathEl.addEventListener('click', disconnect);
+        this.el.edgesSvg.append(hitEl, pathEl);
       }
 
       if (this.connectingFrom && tempPointer) {
@@ -4258,19 +4332,50 @@
     renderSettings() {
       const box = this.el.settingsBody;
       if (!box) return;
+      box.replaceChildren();
+
+      // Always display a clean node-selector dropdown so any node can be picked without clicking the canvas.
+      const pickerCard = document.createElement('div');
+      pickerCard.className = 'ab-node-picker-card';
+      const pickerLbl = document.createElement('label');
+      pickerLbl.setAttribute('for', 'abNodeSelect');
+      pickerLbl.textContent = 'Select Node to Edit';
+      const pickerSel = document.createElement('select');
+      pickerSel.id = 'abNodeSelect';
+      const placeholder = document.createElement('option');
+      placeholder.value = '';
+      placeholder.textContent = this.flow.nodes.length ? 'Choose a node…' : 'No nodes in this flow';
+      pickerSel.appendChild(placeholder);
+      for (const n of this.flow.nodes) {
+        const meta = this._typeMeta(n.type);
+        const opt = document.createElement('option');
+        opt.value = n.id;
+        opt.textContent = `${n.label || meta.label} (${meta.role})`;
+        opt.selected = n.id === this.selectedNodeId;
+        pickerSel.appendChild(opt);
+      }
+      pickerSel.addEventListener('change', (e) => {
+        this.selectedNodeId = e.target.value || null;
+        this.el.nodesLayer?.querySelectorAll('.ab-node').forEach((card) => {
+          card.classList.toggle('is-selected', card.dataset.nodeId === this.selectedNodeId);
+        });
+        const picked = this.el.nodesLayer?.querySelector(`[data-node-id="${this.selectedNodeId}"]`);
+        picked?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+        this.renderSettings();
+      });
+      pickerCard.append(pickerLbl, pickerSel);
+      box.appendChild(pickerCard);
+
       const node = this.flow.nodes.find((n) => n.id === this.selectedNodeId);
       if (!node) {
-        box.replaceChildren();
         const empty = document.createElement('div');
         empty.className = 'ab-play-empty-sub';
-        empty.style.padding = '24px 6px';
+        empty.style.padding = '16px 6px';
         empty.style.textAlign = 'center';
-        empty.textContent = 'Click any node on the canvas to configure its model, prompt, or parameters.';
+        empty.textContent = 'Select a node above or click one on the canvas to configure its model, prompt, or parameters.';
         box.appendChild(empty);
         return;
       }
-
-      box.replaceChildren();
       const mkField = (labelText, inputEl) => {
         const wrap = document.createElement('div');
         wrap.className = 'field';
@@ -4399,16 +4504,29 @@
     async autoLayout() {
       const val = await this.validateFlow();
       if (!val || !val.valid || !val.waves?.length) return;
+      const maxRows = Math.max(1, ...val.waves.map((w) => w.length));
+      const rowGap = 158;
+      const colGap = 276;
+      const totalH = maxRows * rowGap;
+      const viewH = this.el.canvasWrap?.clientHeight || 520;
+      const baseTop = Math.max(48, Math.round((viewH - totalH) * 0.5) + 12);
+
       val.waves.forEach((waveIds, wIdx) => {
+        const waveH = waveIds.length * rowGap;
+        const startY = baseTop + Math.max(0, Math.round((totalH - waveH) * 0.5));
         waveIds.forEach((nid, rIdx) => {
           const n = this.flow.nodes.find((x) => x.id === nid);
           if (n) {
-            n.x = 56 + wIdx * 280;
-            n.y = 70 + rIdx * 150;
+            n.x = 52 + wIdx * colGap;
+            n.y = startY + rIdx * rowGap;
           }
         });
       });
       this.renderCanvas();
+      if (this.el.canvasWrap) {
+        this.el.canvasWrap.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
+      }
+      app.view.toast(`Centered ${this.flow.nodes.length} nodes across ${val.waves.length} parallel wave(s)`);
     }
 
     async saveFlow() {
@@ -4420,7 +4538,13 @@
           body: JSON.stringify(this.flow),
         });
         const data = await res.json();
-        if (data.flow) this.flow = data.flow;
+        if (data.flow) {
+          this.flow = data.flow;
+          const idx = this.savedFlows.findIndex((f) => f.id && f.id === data.flow.id);
+          if (idx >= 0) this.savedFlows[idx] = data.flow;
+          else this.savedFlows.unshift(data.flow);
+          this._renderFlowSelect();
+        }
         app.view.toast(`Saved "${this.flow.name}"`);
       } catch (err) {
         app.view.toast(`Save failed: ${err.message}`);

@@ -13,7 +13,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chimera Sovereign AI</title>
   <link rel="icon" type="image/svg+xml" href="assets/chimera_brand_mark.svg" />
-  <link rel="stylesheet" href="chimera_workspace_theme.css?v=26" />
+  <link rel="stylesheet" href="chimera_workspace_theme.css?v=27" />
 </head>
 <body>
   <div class="shell">
@@ -636,7 +636,9 @@
             <!-- Top Builder Toolbar -->
             <div class="ab-toolbar">
               <div class="ab-toolbar-left">
+                <button class="btn-secondary btn-sm ab-panel-toggle active" id="abTogglePaletteBtn" type="button" aria-pressed="true" title="Toggle Left Node Palette">Nodes</button>
                 <span class="ab-live-pill" id="abLivePill"><span class="ab-live-dot"></span>Live</span>
+                <select class="ab-flow-select" id="abFlowSelect" aria-label="Switch saved flow" title="Switch saved flow"></select>
                 <input class="ab-flow-name" id="abFlowName" type="text" value="Pharma RAG Agent" aria-label="Flow name" />
                 <span class="ab-counts" id="abCounts">0 nodes, 0 connections</span>
               </div>
@@ -645,11 +647,12 @@
                 <button class="btn-secondary btn-sm" id="abAutoLayoutBtn" type="button" title="Arrange nodes by parallel wave">Auto-layout</button>
                 <button class="btn-secondary btn-sm" id="abValidateBtn" type="button">Validate</button>
                 <button class="btn-primary btn-sm" id="abSaveBtn" type="button">Save Flow</button>
+                <button class="btn-secondary btn-sm ab-panel-toggle active" id="abToggleInspectorBtn" type="button" aria-pressed="true" title="Toggle Right Inspector Panel">Inspector</button>
               </div>
             </div>
 
             <!-- 3-Column Studio Body -->
-            <div class="ab-workspace">
+            <div class="ab-workspace" id="abWorkspace">
               <!-- Left Column: Draggable Node Palette -->
               <aside class="ab-palette" aria-label="Node library">
                 <input class="ab-palette-search" id="abPaletteSearch" type="search" placeholder="Search nodes…" aria-label="Search nodes" />
@@ -866,6 +869,6 @@
   </div>
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="chimera_workspace_controller.js?v=26"></script>
+  <script src="chimera_workspace_controller.js?v=27"></script>
 </body>
 </html>
