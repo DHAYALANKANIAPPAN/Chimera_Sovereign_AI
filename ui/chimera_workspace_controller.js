@@ -77,7 +77,7 @@
           out.push(
             '<div class="code-block">' +
               `<div class="code-head"><span>${this.esc(lang || 'text')}</span>` +
-              '<button class="btn-ghost btn-sm" style="color:#e5e7eb;" data-copy-code="1" type="button">Copy</button></div>' +
+              '<button class="btn-ghost btn-sm" data-copy-code="1" type="button">Copy</button></div>' +
               `<pre><code>${this.esc(code.replace(/\n$/, ''))}</code></pre>` +
             '</div>'
           );
@@ -153,7 +153,6 @@
           langSpan.textContent = lang;
           const copyBtn = document.createElement('button');
           copyBtn.className = 'btn-ghost btn-sm';
-          copyBtn.style.color = '#e5e7eb';
           copyBtn.dataset.copyCode = '1';
           copyBtn.type = 'button';
           copyBtn.textContent = 'Copy';
