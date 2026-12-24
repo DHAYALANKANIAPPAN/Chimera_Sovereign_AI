@@ -13,7 +13,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chimera Sovereign AI</title>
   <link rel="icon" type="image/svg+xml" href="assets/chimera_brand_mark.svg" />
-  <link rel="stylesheet" href="chimera_workspace_theme.css?v=18" />
+  <link rel="stylesheet" href="chimera_workspace_theme.css?v=20" />
 </head>
 <body>
   <div class="shell">
@@ -67,6 +67,11 @@
         <button class="nav-item" data-nav="gateway" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span>Model Gateway</span>
+        </button>
+
+        <button class="nav-item" data-nav="pharma" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><line x1="7.3" y1="11" x2="16.7" y2="7"/><line x1="7.3" y1="13" x2="16.7" y2="17"/></svg>
+          <span>Pharma Graph</span>
         </button>
 
         <button class="nav-item" data-nav="models" type="button">
@@ -654,6 +659,147 @@
             </div>
           </div>
         </section>
+
+        <!-- 8. PHARMA GRAPH VIEW (Clean Executive Layout — LangChain + LangGraph Break-Stop) -->
+        <section class="view hidden" id="view-pharma">
+          <div class="pharma-topbar-strip">
+            <div class="pharma-status-pills" id="pharmaStatusPills">
+              <span class="pharma-meta-dot">Checking local stack…</span>
+            </div>
+            <div class="pharma-status-actions">
+              <span class="pharma-dataset-label" id="pharmaDatasetNote">0 dataset rows</span>
+              <button class="btn-secondary btn-sm" id="pharmaIngestBtn" type="button" title="Ingest CSV files from data/pharma/">Ingest CSV</button>
+            </div>
+          </div>
+
+          <div class="pharma-grid">
+            <!-- Left: Clean Unstructured Input -->
+            <div class="card pharma-input-card">
+              <div class="pharma-field-row">
+                <label class="pharma-inline-label" for="pharmaUseCaseSelect">Use Case</label>
+                <select id="pharmaUseCaseSelect">
+                  <option value="auto">Auto-detect</option>
+                  <option value="mir_routing">MIR Routing (UC-01)</option>
+                  <option value="adverse_event_triage">Adverse Event Triage (UC-02)</option>
+                  <option value="mlr_compliance">MLR Compliance (UC-03)</option>
+                  <option value="protocol_deviation">Protocol Deviation (UC-12)</option>
+                </select>
+              </div>
+
+              <div class="pharma-demo-chips" id="pharmaDemoChips"></div>
+
+              <textarea
+                id="pharmaInputText"
+                class="pharma-textarea"
+                rows="6"
+                placeholder="Paste any messy pharma email, patient narrative, promo draft, or site deviation note…"
+              ></textarea>
+
+              <details class="pharma-chain-details">
+                <summary>Model Chain <span id="pharmaChainSummary">llama3.2:3b (fast local)</span></summary>
+                <div class="pharma-chain-selects">
+                  <div class="field" style="margin-bottom:0;">
+                    <label for="pharmaModelA">A · Extract</label>
+                    <select id="pharmaModelA"></select>
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <label for="pharmaModelB">B · Verify</label>
+                    <select id="pharmaModelB"></select>
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <label for="pharmaModelC">C · Guard</label>
+                    <select id="pharmaModelC"></select>
+                  </div>
+                </div>
+              </details>
+
+              <div class="pharma-run-row">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button class="btn-primary" id="pharmaRunBtn" type="button">Run Analysis</button>
+                  <button class="btn-secondary hidden" id="pharmaStopBtn" type="button">Stop</button>
+                </div>
+                <span class="pharma-timer-text" id="pharmaRunMeta">Ready</span>
+              </div>
+            </div>
+
+            <!-- Right: Clean Decision Summary + Compact Step Tracker -->
+            <div class="card pharma-result-card">
+              <div class="pharma-decision-banner is-idle" id="pharmaDecisionBanner">
+                <div>
+                  <div class="pharma-decision-kicker" id="pharmaDecisionKicker">Break-Stop Result</div>
+                  <div class="pharma-decision-title" id="pharmaDecisionTitle">Waiting for input</div>
+                </div>
+                <span class="badge neutral" id="pharmaOverallBadge">Idle</span>
+              </div>
+
+              <div class="pharma-facts-grid hidden" id="pharmaFactsGrid"></div>
+
+              <div class="pharma-steps" id="pharmaNodes">
+                <details class="pharma-step" data-node="retrieve_evidence">
+                  <summary>
+                    <span class="pharma-step-dot"></span>
+                    <span class="pharma-step-title">1. Evidence Check</span>
+                    <span class="pharma-step-meta">Waiting</span>
+                  </summary>
+                  <pre class="pharma-step-json"></pre>
+                </details>
+                <details class="pharma-step" data-node="extract_facts">
+                  <summary>
+                    <span class="pharma-step-dot"></span>
+                    <span class="pharma-step-title">2. Extract Facts</span>
+                    <span class="pharma-step-meta">Waiting</span>
+                  </summary>
+                  <pre class="pharma-step-json"></pre>
+                </details>
+                <details class="pharma-step" data-node="evaluate_rules_and_verify">
+                  <summary>
+                    <span class="pharma-step-dot"></span>
+                    <span class="pharma-step-title">3. Rules &amp; Verify</span>
+                    <span class="pharma-step-meta">Waiting</span>
+                  </summary>
+                  <pre class="pharma-step-json"></pre>
+                </details>
+                <details class="pharma-step" data-node="guard_schema_and_finalize">
+                  <summary>
+                    <span class="pharma-step-dot"></span>
+                    <span class="pharma-step-title">4. Golden Decision</span>
+                    <span class="pharma-step-meta">Waiting</span>
+                  </summary>
+                  <pre class="pharma-step-json"></pre>
+                </details>
+              </div>
+
+              <div class="pharma-result-footer">
+                <span class="pharma-citations-inline" id="pharmaCitationsSub"></span>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button class="pharma-link-btn" id="pharmaToggleJsonBtn" type="button">Raw JSON</button>
+                  <button class="code-copy-btn hidden" id="pharmaCopyGoldenBtn" type="button">Copy</button>
+                </div>
+              </div>
+
+              <pre class="pharma-json-box hidden" id="pharmaGoldenJson"></pre>
+            </div>
+          </div>
+
+          <div class="card pharma-traces-card">
+            <div class="card-head" style="margin-bottom:10px;">
+              <div>
+                <h2 class="card-title">Recent Runs</h2>
+                <p class="card-sub">Saved locally in SQLite (click any row to inspect)</p>
+              </div>
+              <button class="btn-secondary btn-sm" id="pharmaRefreshTracesBtn" type="button">Refresh</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Case</th><th>Result</th><th>Chain</th><th>Time</th><th>Trace ID</th></tr>
+                </thead>
+                <tbody id="pharmaTracesBody"></tbody>
+              </table>
+            </div>
+            <div id="pharmaTraceDetail" class="pharma-trace-detail hidden"></div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -764,6 +910,6 @@
   <canvas class="snow-canvas" id="snowCanvas" aria-hidden="true"></canvas>
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="chimera_workspace_controller.js?v=18"></script>
+  <script src="chimera_workspace_controller.js?v=20"></script>
 </body>
 </html>

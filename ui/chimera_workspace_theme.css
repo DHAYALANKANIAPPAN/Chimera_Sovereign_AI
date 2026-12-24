@@ -3510,6 +3510,414 @@ body:not(.snow-active) .composer-snow-cap {
   .ws-pharma-btn span { display: none; }
 }
 
+/* ── Pharma Graph View (Clean Executive Break-Stop Layout) ───────────────── */
+#view-pharma {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pharma-topbar-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 2px 4px;
+}
+
+.pharma-status-pills {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.pharma-meta-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-2, #374151);
+}
+
+.pharma-meta-dot::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #9ca3af;
+}
+
+.pharma-meta-dot.is-ok::before { background: #10b981; }
+.pharma-meta-dot.is-info::before { background: #6366f1; }
+.pharma-meta-dot.is-warn::before { background: #f59e0b; }
+.pharma-meta-dot.is-bad::before { background: #ef4444; }
+
+.pharma-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pharma-dataset-label {
+  font-size: 12.5px;
+  color: var(--muted, #6b7280);
+}
+
+.pharma-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.pharma-input-card,
+.pharma-result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pharma-field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pharma-inline-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2, #374151);
+  white-space: nowrap;
+}
+
+.pharma-field-row select {
+  flex: 1;
+}
+
+.pharma-demo-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pharma-demo-chip {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2, #374151);
+  background: #f9fafb;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 999px;
+  padding: 4px 11px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.pharma-demo-chip:hover {
+  border-color: var(--brand-border, #fed7aa);
+  background: var(--brand-soft, #fff7ed);
+  color: var(--brand, #ea580c);
+}
+
+.pharma-textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 128px;
+  border-radius: 10px;
+  border: 1px solid var(--border, #e5e7eb);
+  padding: 12px 13px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink, #111827);
+  background: #ffffff;
+}
+
+.pharma-textarea:focus {
+  outline: none;
+  border-color: var(--brand, #f97316);
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.1);
+}
+
+.pharma-chain-details {
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 10px;
+  background: #f9fafb;
+  padding: 8px 12px;
+}
+
+.pharma-chain-details summary {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2, #374151);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+}
+
+.pharma-chain-details summary::-webkit-details-marker { display: none; }
+
+.pharma-chain-details summary span {
+  font-weight: 400;
+  color: var(--muted, #6b7280);
+  font-size: 12px;
+}
+
+.pharma-chain-selects {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pharma-chain-selects select {
+  width: 100%;
+  font-size: 12px;
+}
+
+.pharma-run-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pharma-timer-text {
+  font-size: 12.5px;
+  color: var(--muted, #6b7280);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Executive Decision Banner */
+.pharma-decision-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border, #e5e7eb);
+  background: #f9fafb;
+}
+
+.pharma-decision-banner.is-ok {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+}
+
+.pharma-decision-banner.is-warn {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.pharma-decision-banner.is-bad {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.pharma-decision-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted, #6b7280);
+}
+
+.pharma-decision-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink, #111827);
+  margin-top: 2px;
+}
+
+/* Clean Key Facts Grid */
+.pharma-facts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pharma-fact-tile {
+  background: #f9fafb;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+
+.pharma-fact-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted, #6b7280);
+}
+
+.pharma-fact-value {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink, #111827);
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+/* Sleek 1-Line Collapsible Pipeline Steps */
+.pharma-steps {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.pharma-step {
+  border-bottom: 1px solid var(--border, #e5e7eb);
+}
+
+.pharma-step:last-child {
+  border-bottom: none;
+}
+
+.pharma-step summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-size: 13px;
+  list-style: none;
+  transition: background 0.14s ease;
+}
+
+.pharma-step summary:hover {
+  background: #f9fafb;
+}
+
+.pharma-step summary::-webkit-details-marker { display: none; }
+
+.pharma-step-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #d1d5db;
+  flex-shrink: 0;
+}
+
+.pharma-step.is-running .pharma-step-dot {
+  background: #f97316;
+  animation: pharmaPulse 1.1s ease-in-out infinite;
+}
+
+.pharma-step.is-ok .pharma-step-dot { background: #10b981; }
+.pharma-step.is-warn .pharma-step-dot { background: #f59e0b; }
+.pharma-step.is-bad .pharma-step-dot { background: #ef4444; }
+
+@keyframes pharmaPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.4); opacity: 0.55; }
+}
+
+.pharma-step-title {
+  font-weight: 600;
+  color: var(--ink, #111827);
+  flex: 1;
+}
+
+.pharma-step-meta {
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+  font-variant-numeric: tabular-nums;
+}
+
+.pharma-step-json {
+  margin: 0;
+  padding: 10px 14px 12px 32px;
+  background: #f9fafb;
+  border-top: 1px solid var(--border, #e5e7eb);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #1f2937;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pharma-result-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pharma-citations-inline {
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+
+.pharma-link-btn {
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2, #4b5563);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.pharma-link-btn:hover {
+  color: var(--ink, #111827);
+}
+
+.pharma-json-box {
+  margin: 0;
+  background: #ffffff;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #111827;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pharma-traces-card {
+  padding-top: 16px;
+}
+
+.pharma-trace-row {
+  cursor: pointer;
+}
+
+.pharma-trace-row:hover {
+  background: #f9fafb;
+}
+
+.pharma-trace-detail {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border, #e5e7eb);
+}
+
+@media (max-width: 1040px) {
+  .pharma-grid { grid-template-columns: 1fr; }
+  .pharma-facts-grid { grid-template-columns: 1fr; }
+  .pharma-chain-selects { grid-template-columns: 1fr; }
+}
+
+
 
 
 

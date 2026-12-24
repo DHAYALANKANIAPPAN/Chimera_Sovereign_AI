@@ -1,0 +1,9 @@
+# Chimera Sovereign AI — Pharma Graph & Model-Chaining Dependencies
+# Core control plane runs with Python 3 stdlib + SQLite.
+# Install these packages into a local .venv for LangChain, LangGraph,
+# local cosine-similarity retrieval, and optional Langfuse observability.
+langchain-core>=0.3.0
+langchain-ollama>=0.2.0
+langgraph>=0.2.0
+langfuse>=2.50.0
+numpy>=1.26.0

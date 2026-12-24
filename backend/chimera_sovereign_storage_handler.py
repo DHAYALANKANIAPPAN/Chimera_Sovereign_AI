@@ -114,6 +114,23 @@ class ChimeraSovereignStorageHandler:
                     run_by TEXT NOT NULL DEFAULT 'Local Lab',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS pharma_graph_traces (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    trace_id TEXT NOT NULL,
+                    use_case_id TEXT NOT NULL,
+                    use_case_label TEXT NOT NULL,
+                    input_preview TEXT NOT NULL,
+                    break_stop_status TEXT NOT NULL,
+                    models_chain TEXT NOT NULL,
+                    langfuse_exported INTEGER NOT NULL DEFAULT 0,
+                    total_latency_ms INTEGER NOT NULL DEFAULT 0,
+                    golden_output_json TEXT NOT NULL,
+                    spans_json TEXT NOT NULL,
+                    citations_json TEXT NOT NULL,
+                    rule_flags_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             self._conn.commit()
@@ -611,3 +628,59 @@ class ChimeraSovereignStorageHandler:
         data["run_log"] = json.loads(data.pop("run_log_json", "[]"))
         data["gaps"] = json.loads(data.pop("gaps_json", "[]"))
         return data
+
+    # ── Offline LangGraph / Langfuse-compatible Trace Store ──────────────────
+    def record_pharma_trace(self, trace: dict[str, Any]) -> dict[str, Any]:
+        """Persist a completed Pharma Graph run and all per-node spans in SQLite."""
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO pharma_graph_traces (
+                    trace_id, use_case_id, use_case_label, input_preview,
+                    break_stop_status, models_chain, langfuse_exported,
+                    total_latency_ms, golden_output_json, spans_json,
+                    citations_json, rule_flags_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(trace.get("trace_id") or ""),
+                    str(trace.get("use_case_id") or ""),
+                    str(trace.get("use_case_label") or ""),
+                    str(trace.get("input_preview") or "")[:240],
+                    str(trace.get("break_stop_status") or "PASS"),
+                    str(trace.get("models_chain") or ""),
+                    1 if trace.get("langfuse_exported") else 0,
+                    int(trace.get("total_latency_ms") or 0),
+                    json.dumps(trace.get("golden_output") or {}),
+                    json.dumps(trace.get("spans") or []),
+                    json.dumps(trace.get("citations") or []),
+                    json.dumps(trace.get("rule_flags") or []),
+                    utc_now_iso(),
+                ),
+            )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT * FROM pharma_graph_traces WHERE id = ?",
+                (cur.lastrowid,),
+            ).fetchone()
+            return self._hydrate_pharma_trace_row(row)
+
+    def list_pharma_traces(self, limit: int = 20) -> list[dict[str, Any]]:
+        """Return newest offline Pharma Graph traces including full node spans."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM pharma_graph_traces ORDER BY id DESC LIMIT ?",
+                (max(1, min(50, limit)),),
+            ).fetchall()
+            return [self._hydrate_pharma_trace_row(r) for r in rows]
+
+    @staticmethod
+    def _hydrate_pharma_trace_row(row: sqlite3.Row) -> dict[str, Any]:
+        data = dict(row)
+        data["langfuse_exported"] = bool(data.get("langfuse_exported"))
+        data["golden_output"] = json.loads(data.pop("golden_output_json", "{}"))
+        data["spans"] = json.loads(data.pop("spans_json", "[]"))
+        data["citations"] = json.loads(data.pop("citations_json", "[]"))
+        data["rule_flags"] = json.loads(data.pop("rule_flags_json", "[]"))
+        return data
+

@@ -16,6 +16,7 @@ import io
 import json
 import mimetypes
 import re
+import subprocess
 import sys
 import time
 from http import HTTPStatus
@@ -32,6 +33,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from chimera_continuity_reckoner import ChimeraContinuityReckoner
 from chimera_gateway_adapter import ChimeraGatewayAdapter
+from chimera_pharma_graph_service import ChimeraPharmaGraphCoordinator
 from chimera_policy_validator import ChimeraPolicyValidator
 from chimera_sovereign_storage_handler import ChimeraSovereignStorageHandler
 
@@ -46,6 +48,7 @@ class ChimeraSovereignApp:
         self.validator = ChimeraPolicyValidator()
         self.reckoner = ChimeraContinuityReckoner()
         self.gateway = ChimeraGatewayAdapter()
+        self.pharma_graph = ChimeraPharmaGraphCoordinator(ollama_host=self.gateway.base_host)
         self.sync_local_dependencies()
 
     def sync_local_dependencies(self) -> None:
@@ -608,6 +611,29 @@ def make_handler(app: ChimeraSovereignApp):
                 })
                 return
 
+            if path == "/api/pharma/status":
+                status = app.pharma_graph.get_status()
+                ollama = app.gateway.list_local_models(timeout_sec=2.0)
+                chat_models = [
+                    m["name"] for m in ollama.get("models", [])
+                    if m.get("name") and "embed" not in str(m["name"]).lower()
+                ]
+                status["available_models"] = chat_models
+                status["trace_count"] = len(app.storage.list_pharma_traces(50))
+                self._send_json(HTTPStatus.OK, status)
+                return
+
+            if path == "/api/pharma/traces":
+                qs = parse_qs(urlparse(self.path).query)
+                try:
+                    limit = int(qs.get("limit", ["20"])[0])
+                except ValueError:
+                    limit = 20
+                self._send_json(HTTPStatus.OK, {
+                    "traces": app.storage.list_pharma_traces(limit),
+                })
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
 
         def do_POST(self) -> None:
@@ -700,6 +726,37 @@ def make_handler(app: ChimeraSovereignApp):
                 scenario = next((s for s in scenarios if s["id"] == req_id), scenarios[0] if scenarios else {"id": None, "scenario_key": "ollama_runtime", "name": "Local Stack Check"})
                 result = app.reckoner.run_real_check(scenario, app.gateway, app.storage, deps)
                 self._send_json(HTTPStatus.OK, app.storage.record_continuity_run(result))
+                return
+
+            if path == "/api/pharma/graph/stream":
+                self._handle_pharma_graph_stream(payload)
+                return
+
+            if path == "/api/pharma/ingest":
+                ingest_script = BACKEND_DIR / "pharma_ingest.py"
+                if not ingest_script.exists():
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "backend/pharma_ingest.py not found."})
+                    return
+                try:
+                    proc = subprocess.run(
+                        [sys.executable, str(ingest_script)],
+                        cwd=str(REPO_ROOT),
+                        capture_output=True,
+                        text=True,
+                        timeout=300,
+                        check=False,
+                    )
+                    self._send_json(
+                        HTTPStatus.OK if proc.returncode == 0 else HTTPStatus.BAD_REQUEST,
+                        {
+                            "ok": proc.returncode == 0,
+                            "stdout": proc.stdout[-4000:],
+                            "stderr": proc.stderr[-2000:],
+                            "dataset": app.pharma_graph.reader.get_dataset_status(),
+                        },
+                    )
+                except subprocess.TimeoutExpired:
+                    self._send_json(HTTPStatus.GATEWAY_TIMEOUT, {"error": "Ingestion timed out after 300s."})
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
@@ -845,6 +902,42 @@ def make_handler(app: ChimeraSovereignApp):
                 "ttft_ms": ttft_ms if ttft_ms is not None else latency_ms,
                 "trace": trace,
             })
+
+        def _handle_pharma_graph_stream(self, payload: dict[str, Any]) -> None:
+            raw_input = str(payload.get("input", "")).strip()
+            if not raw_input:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Please enter or select unstructured pharma text to analyze."})
+                return
+
+            use_case_id = str(payload.get("use_case", "auto")).strip().lower() or "auto"
+            model_a = str(payload.get("model_a", "llama3.2:3b")).strip() or "llama3.2:3b"
+            model_b = str(payload.get("model_b", "deepseek-r1:1.5b")).strip() or "deepseek-r1:1.5b"
+            model_c = str(payload.get("model_c", "qwen3.5:4b")).strip() or "qwen3.5:4b"
+
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+            def emit(event_name: str, data: dict[str, Any]) -> None:
+                self._write_sse(event_name, data)
+
+            try:
+                result = app.pharma_graph.run_stream(
+                    raw_input=raw_input,
+                    use_case_id=use_case_id,
+                    model_a=model_a,
+                    model_b=model_b,
+                    model_c=model_c,
+                    emit=emit,
+                )
+                saved = app.storage.record_pharma_trace(result)
+                self._write_sse("done", {"trace": saved})
+            except Exception as exc:
+                self._write_sse("error", {"error": str(exc)})
 
         def do_DELETE(self) -> None:
             path = urlparse(self.path).path
