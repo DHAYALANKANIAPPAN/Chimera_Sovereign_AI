@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+if git diff-tree -r --name-only --no-commit-id ORIG_HEAD HEAD | grep -qx "models.txt"; then
+  echo "models.txt changed — running sync_models.sh..."
+  ./sync_models.sh
+fi

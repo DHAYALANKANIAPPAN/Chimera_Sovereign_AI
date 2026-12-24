@@ -1,0 +1,7 @@
+# Shared Ollama models (append-only, LF line endings)
+# Baseline: 16 GB RAM, CPU-only. Put personal/larger models in models.local.txt
+qwen3.5:4b
+llama3.2:3b
+deepseek-r1:1.5b
+mistral:7b
+nomic-embed-text
