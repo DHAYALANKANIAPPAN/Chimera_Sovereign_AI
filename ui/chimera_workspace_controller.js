@@ -85,9 +85,9 @@
 
   const VIEW_META = Object.freeze({
     dashboard: { title: 'Dashboard', sub: '', cta: '+ Add Dependency' },
-    workspace: { title: 'AI Workspace', sub: '', cta: '+ Register Model' },
-    gateway: { title: 'Model Gateway', sub: '', cta: '+ Register Model' },
-    pharma: { title: 'Pharma Graph', sub: '', cta: 'Refresh Status' },
+    workspace: { title: 'AI Workspace', sub: '', cta: '' },
+    gateway: { title: 'Model Gateway', sub: '', cta: '' },
+    pharma: { title: 'Pharma Graph', sub: '', cta: '' },
     models: { title: 'Models', sub: '', cta: '+ Register Model' },
     dependencies: { title: 'Dependencies', sub: '', cta: '+ Add Dependency' },
     policies: { title: 'Policies', sub: '', cta: 'Export Audit CSV' },
@@ -805,6 +805,7 @@
       this.el.topbarSub.textContent = '';
       this.el.topbarSub.classList.add('hidden');
       this.el.topbarActionBtn.textContent = meta.cta;
+      this.el.topbarActionBtn.classList.toggle('hidden', viewName === 'pharma' || !meta.cta);
       const placeholders = {
         models: 'Filter models…',
         dependencies: 'Filter dependencies…',
@@ -822,6 +823,10 @@
         if (viewName === 'workspace') this.syncWsHistoryPill();
         if (viewName === 'gateway') this.syncGwRouterPill();
         if (viewName === 'continuity') this.syncScenarioPill();
+        if (viewName === 'pharma' && typeof pharmaGraphController !== 'undefined') {
+          pharmaGraphController.renderEdges();
+          setTimeout(() => pharmaGraphController.renderEdges(), 220);
+        }
       });
     }
 
@@ -1113,7 +1118,7 @@
       this.el.kpiAvgLatency.textContent = avgMs !== null && avgMs !== undefined
         ? (avgMs >= 1000 ? `${(avgMs / 1000).toFixed(2)}s` : `${avgMs} ms`)
         : '—';
-      this.el.kpiLatencyNote.textContent = avgMs ? 'Mean non-blocked local latency' : 'No completed requests yet';
+      this.el.kpiLatencyNote.textContent = avgMs ? 'Average completed latency' : 'No completed requests yet';
 
       const maskedCount = Number(data.masked_requests || 0);
       this.el.kpiMasked.textContent = String(maskedCount);
@@ -1192,7 +1197,7 @@
         ['CPU', `${(t.cpu_model || 'Unknown').replace('Intel(R) Core(TM) ', '').replace(' CPU', '')} (${t.cpu_threads || 0}T)`],
         ['RAM Free / Total', `${t.ram_available_gb ?? 0} GB / ${t.ram_total_gb ?? 0} GB`],
         ['Disk Free / Total', `${t.disk_free_gb ?? 0} GB / ${t.disk_total_gb ?? 0} GB`],
-        ['Ollama Endpoint', (data.ollama_host || 'http://127.0.0.1:11434').replace('http://', '')],
+        ['Runtime Status', data.ollama_online ? 'Active' : 'Offline'],
       ];
       for (const [k, v] of hwItems) {
         const tile = document.createElement('div');
@@ -1453,7 +1458,7 @@
           ...chatModels.map((m) => ({
             value: m.name,
             name: m.name,
-            desc: roleHints[m.name] || (m.installed ? 'Local model' : 'Not pulled yet'),
+            desc: roleHints[m.name] || (m.installed ? 'Ready' : 'Not installed'),
           })),
         ];
         for (const item of items) {
@@ -1537,11 +1542,11 @@
               `<span class="pill ${isLoaded ? 'sov' : ''}">${isLoaded ? 'Loaded' : 'Idle'}</span>` +
             '</div>' +
             '<div class="model-card-subline">' +
-              `<span class="role-pill ${esc(tone)}">${esc(m.role_label || 'Local')}</span>` +
+              `<span class="role-pill ${esc(tone)}">${esc(m.role_label || 'Ready')}</span>` +
               `<span>${m.installed ? `${esc(m.size_gb)} GB on disk` : 'Not on disk'}</span>` +
             '</div>' +
             '<div class="model-why-label">Why load this model?</div>' +
-            `<p class="model-why-text">${esc(m.why_load || m.notes || 'Available for private local inference.')}</p>` +
+            `<p class="model-why-text">${esc(m.why_load || m.notes || 'Available for inference.')}</p>` +
             `<div class="model-card-foot">${actionHtml}</div>` +
           '</article>'
         );
@@ -2029,15 +2034,12 @@
       if (!messages.length) {
         const empty = document.createElement('div');
         empty.className = 'card-sub';
-        empty.appendChild(document.createTextNode('Click a preset above or write a prompt and press '));
-        const strong = document.createElement('strong');
-        strong.textContent = 'Send';
-        empty.append(strong, document.createTextNode(' to see the governed response here.'));
+        empty.textContent = 'Response will appear here.';
         container.appendChild(empty);
         this.el.gwMetricTtft.textContent = '—';
         this.el.gwMetricLatency.textContent = '—';
         this.el.gwMetricTokens.textContent = '—';
-        this.el.gwMetricCost.textContent = '₹0.00';
+        if (this.el.gwMetricCost) this.el.gwMetricCost.textContent = '—';
         return;
       }
 
@@ -2058,7 +2060,7 @@
         this.el.gwMetricTtft.textContent = measuredTtft > 0 ? (measuredTtft >= 1000 ? `${(measuredTtft / 1000).toFixed(2)}s` : `${Math.round(measuredTtft)} ms`) : '—';
         this.el.gwMetricLatency.textContent = ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms} ms`;
         this.el.gwMetricTokens.textContent = total ? `${total} (${pt}/${ct})` : '—';
-        this.el.gwMetricCost.textContent = '₹0.00';
+        if (this.el.gwMetricCost) this.el.gwMetricCost.textContent = '—';
       } else if (isBusy) {
         this.el.gwMetricTtft.textContent = ttftMs !== null ? (ttftMs >= 1000 ? `${(ttftMs / 1000).toFixed(2)}s` : `${Math.round(ttftMs)} ms`) : '…';
         this.el.gwMetricLatency.textContent = '…';
@@ -2083,8 +2085,8 @@
         { num: '1', title: 'Classified', detail: isRunning ? 'Analyzing prompt sensitivity…' : 'Waiting for request…' },
         { num: '2', title: 'Protected', detail: isRunning ? 'Scanning for PII tokens…' : 'Waiting for request…' },
         { num: '3', title: 'Policy Check', detail: isRunning ? 'Evaluating LOCAL_ONLY rules…' : 'Waiting for request…' },
-        { num: '4', title: 'Routed', detail: isRunning ? 'Selecting local Ollama model…' : 'Waiting for request…' },
-        { num: '5', title: 'Logged', detail: isRunning ? 'Awaiting SQLite audit commit…' : 'Waiting for request…' },
+        { num: '4', title: 'Routed', detail: isRunning ? 'Selecting model…' : 'Waiting for request…' },
+        { num: '5', title: 'Logged', detail: isRunning ? 'Saving audit entry…' : 'Waiting for request…' },
       ];
       this.el.traceStatusPill.className = `pill${isRunning ? ' warn' : ''}`;
       this.el.traceStatusPill.textContent = isRunning ? 'Running…' : 'Pending';
@@ -2147,7 +2149,7 @@
         detail.className = 'trace-step-detail';
         let detailText = s.detail || '—';
         if (idx === 4 && shortHash && trace.audit_id) {
-          detailText = `#${trace.audit_id} · ${shortHash} saved to SQLite`;
+          detailText = `#${trace.audit_id} · ${shortHash} logged`;
         }
         detail.textContent = detailText;
         card.append(head, detail);
@@ -2418,7 +2420,7 @@
         } else {
           const ok = document.createElement('div');
           ok.className = 'pill sov';
-          ok.textContent = 'All live local checks passed — zero gaps found.';
+          ok.textContent = 'All checks passed.';
           gapsEl.appendChild(ok);
         }
       } else {
@@ -2430,7 +2432,7 @@
         td.colSpan = 4;
         td.style.textAlign = 'center';
         td.style.color = 'var(--ink-3)';
-        td.textContent = 'Select a scenario and click Run Check to test local resilience.';
+        td.textContent = 'Select a scenario and click Run Check.';
         tr.appendChild(td);
         logBody.appendChild(tr);
         const hint = document.createElement('div');
@@ -2615,7 +2617,7 @@
         this.view.renderModelsInventory(this.modelsPayload, this.modelActivity, this.searchQuery, this.loadingModelName);
         this.view.renderWorkspaceHistory(this.history.sessions, this.wsSessionId, this.wsHistoryQuery);
         this.view.renderWorkspaceChat(this.wsMessages, this.activeModel, this.isBusy);
-        this.view.renderChat(this.chatMessages, this.activeModel, this.isBusy, this.lastGwTrace, this.lastGwTtft);
+        this.view.renderChat(this.chatMessages, this.activeModel, Boolean(this.gwAbort), this.lastGwTrace, this.lastGwTtft);
 
         this.dependencies = depsData.dependencies || [];
         if (!this.selectedDepId && this.dependencies.length) {
@@ -3013,7 +3015,10 @@
     }
 
     async sendChat(rawText) {
-      if (this.isBusy) return;
+      if (this.isBusy) {
+        this.view.toast('Another request is currently running. Please wait a moment.');
+        return;
+      }
       const text = rawText.trim();
       if (!text) return;
 
@@ -3267,7 +3272,7 @@
           this.pendingDeleteChatId = delId;
           if (el.deleteChatDesc) {
             el.deleteChatDesc.textContent = target?.title
-              ? `Remove "${target.title}" from your local chat history?`
+              ? `Remove "${target.title}" from your chat history?`
               : 'This conversation will be removed from your local chat history.';
           }
           this.view.openModal('deleteChatModal');
@@ -3619,7 +3624,7 @@
           systemPrompt: el.settingSystemPrompt.value,
         });
         this.view.closeModal('settingsModal');
-        this.view.toast('Gateway settings saved locally');
+        this.view.toast('Gateway settings saved');
       });
 
       // Dashboard alerts ack (guarded if alerts panel is absent in executive layout)
@@ -3862,7 +3867,7 @@
      ------------------------------------------------------------------------ */
   class ChimeraPharmaGraphController {
     constructor() {
-      this.flow = { id: 'starter_pharma_rag', name: 'Pharma RAG Agent', nodes: [], edges: [] };
+      this.flow = { id: 'pv_icsr_triage', name: 'Pharmacovigilance — ICSR AE Triage', nodes: [], edges: [] };
       this.availableModels = ['llama3.2:3b', 'qwen3.5:4b', 'deepseek-r1:1.5b', 'mistral:7b'];
       this.traces = [];
       this.selectedNodeId = null;
@@ -3902,6 +3907,7 @@
         playStatus: document.getElementById('abPlayStatus'),
         playRunBtn: document.getElementById('abPlayRunBtn'),
         playStopBtn: document.getElementById('abPlayStopBtn'),
+        playClearBtn: document.getElementById('abPlayClearBtn'),
         settingsBody: document.getElementById('abSettingsBody'),
         kpiRuns: document.getElementById('abKpiRuns'),
         kpiLatency: document.getElementById('abKpiLatency'),
@@ -3959,8 +3965,9 @@
         this.flow = JSON.parse(JSON.stringify(picked));
         this.selectedNodeId = null;
         this.nodeStates = {};
-        if (this.el.flowName) this.el.flowName.value = this.flow.name || 'Pharma RAG Agent';
+        if (this.el.flowName) this.el.flowName.value = this.flow.name || 'Pharmacovigilance — ICSR AE Triage';
         this.renderCanvas();
+        requestAnimationFrame(() => this.renderEdges());
         this.renderSettings();
         app.view.toast(`Loaded flow: ${this.flow.name}`);
       });
@@ -3970,7 +3977,10 @@
       this.el.autoLayoutBtn?.addEventListener('click', () => this.autoLayout());
       this.el.ingestBtn?.addEventListener('click', () => this.triggerIngest());
 
-      // Palette search & drag-to-canvas
+      // Palette search, click-to-add, and drag-to-canvas
+      this._draggingPaletteType = null;
+      this._didDragPalette = false;
+      this._addCount = 0;
       this.el.paletteSearch?.addEventListener('input', (e) => {
         const q = e.target.value.trim().toLowerCase();
         this.el.paletteList?.querySelectorAll('.ab-pal-item').forEach((item) => {
@@ -3980,32 +3990,60 @@
       });
       this.el.paletteList?.querySelectorAll('.ab-pal-item').forEach((item) => {
         item.addEventListener('dragstart', (e) => {
-          e.dataTransfer.setData('text/plain', item.dataset.nodeType || 'agent');
+          const t = item.dataset.nodeType || 'agent';
+          this._draggingPaletteType = t;
+          this._didDragPalette = true;
+          try {
+            e.dataTransfer.effectAllowed = 'copy';
+            e.dataTransfer.setData('text/plain', t);
+          } catch {}
         });
-        item.addEventListener('dblclick', () => {
-          this.addNode(item.dataset.nodeType || 'agent', 240 + Math.random() * 140, 120 + Math.random() * 120);
+        item.addEventListener('dragend', () => {
+          setTimeout(() => {
+            this._draggingPaletteType = null;
+            this._didDragPalette = false;
+          }, 80);
+        });
+        item.addEventListener('click', () => {
+          if (this._didDragPalette) return;
+          const t = item.dataset.nodeType || 'agent';
+          const wrap = this.el.canvasWrap;
+          const offset = (this._addCount++ % 5) * 26;
+          const baseX = wrap ? Math.max(40, Math.round(wrap.scrollLeft + (wrap.clientWidth - 220) / 2) + offset) : 260 + offset;
+          const baseY = wrap ? Math.max(40, Math.round(wrap.scrollTop + (wrap.clientHeight - 100) / 2) + offset) : 140 + offset;
+          this.addNode(t, baseX, baseY);
         });
       });
 
       // Drop onto dot-grid canvas
-      this.el.canvasWrap?.addEventListener('dragover', (e) => e.preventDefault());
+      this.el.canvasWrap?.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        try { e.dataTransfer.dropEffect = 'copy'; } catch {}
+      });
       this.el.canvasWrap?.addEventListener('drop', (e) => {
         e.preventDefault();
-        const type = e.dataTransfer.getData('text/plain');
+        let type = '';
+        try { type = e.dataTransfer.getData('text/plain'); } catch {}
+        type = type || this._draggingPaletteType || '';
+        this._draggingPaletteType = null;
         if (!type) return;
-        const rect = this.el.nodesLayer.getBoundingClientRect();
-        const x = Math.max(16, Math.round(e.clientX - rect.left - 110));
-        const y = Math.max(16, Math.round(e.clientY - rect.top - 36));
+        const wrap = this.el.canvasWrap;
+        const rect = wrap.getBoundingClientRect();
+        const x = Math.max(16, Math.round(e.clientX - rect.left + wrap.scrollLeft - 110));
+        const y = Math.max(16, Math.round(e.clientY - rect.top + wrap.scrollTop - 36));
         this.addNode(type, x, y);
       });
 
       // Pointer drag for moving nodes and wiring ports
       window.addEventListener('pointermove', (e) => this._onPointerMove(e));
       window.addEventListener('pointerup', (e) => this._onPointerUp(e));
+      window.addEventListener('resize', () => this.renderEdges());
 
       // Playground controls
+      this._initialPlayEmptyHtml = this.el.playMessages?.innerHTML || '';
       this.el.playRunBtn?.addEventListener('click', () => this.runFlow());
       this.el.playStopBtn?.addEventListener('click', () => this.stopFlow());
+      this.el.playClearBtn?.addEventListener('click', () => this.clearPlayground());
       this.el.playInput?.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
@@ -4057,7 +4095,7 @@
       } catch {
         // Keep current graph on transient error.
       }
-      if (this.el.flowName) this.el.flowName.value = this.flow.name || 'Pharma RAG Agent';
+      if (this.el.flowName) this.el.flowName.value = this.flow.name || 'Pharmacovigilance — ICSR AE Triage';
       this.renderCanvas();
       this.renderSettings();
       await this.loadTraces();
@@ -4457,7 +4495,7 @@
         box.appendChild(mkField('Prompt Instructions', sys));
       } else if (node.type === 'guardrail') {
         const mode = document.createElement('select');
-        [['auto', 'Auto-detect'], ['adverse_event_triage', 'Adverse Event Safety'], ['mir_routing', 'MIR Interaction Check'], ['mlr_compliance', 'MLR Compliance'], ['protocol_deviation', 'Protocol Deviation']].forEach(([v, lbl]) => {
+        [['auto', 'Auto-detect'], ['adverse_event_triage', 'Adverse Event Safety'], ['social_media_signal', 'Social Media Signal Detection'], ['patient_adherence', 'Patient Support & Adherence'], ['mir_routing', 'MIR Interaction Check'], ['mlr_compliance', 'MLR Compliance'], ['protocol_deviation', 'Protocol Deviation']].forEach(([v, lbl]) => {
           const opt = document.createElement('option');
           opt.value = v;
           opt.textContent = lbl;
@@ -4583,6 +4621,18 @@
       }
     }
 
+    clearPlayground() {
+      this.stopFlow();
+      if (this.el.playMessages && this._initialPlayEmptyHtml) {
+        this.el.playMessages.innerHTML = this._initialPlayEmptyHtml;
+      }
+      if (this.el.playInput) this.el.playInput.value = '';
+      if (this.el.playStatus) this.el.playStatus.textContent = 'Ready';
+      this.el.playClearBtn?.classList.add('hidden');
+      this.nodeStates = {};
+      this.renderCanvas();
+    }
+
     async runFlow() {
       if (this.running) return;
       const prompt = (this.el.playInput?.value || '').trim();
@@ -4596,6 +4646,7 @@
       this.nodeStates = {};
       this.renderCanvas();
       this.el.playRunBtn.disabled = true;
+      this.el.playClearBtn?.classList.add('hidden');
       this.el.playStopBtn?.classList.remove('hidden');
       const started = Date.now();
       this.timerHandle = setInterval(() => {
@@ -4653,6 +4704,7 @@
         this.abortController = null;
         this.el.playRunBtn.disabled = false;
         this.el.playStopBtn?.classList.add('hidden');
+        this.el.playClearBtn?.classList.remove('hidden');
       }
     }
 

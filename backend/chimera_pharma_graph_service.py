@@ -122,6 +122,22 @@ PHARMA_USE_CASES: tuple[dict[str, Any], ...] = (
         "summary": "Reads messy site logs, checks PK draw / visit window delays against trial integrity rules, and assigns CAPA.",
         "golden_fields": ("deviation_category", "required_capa", "detected_delay", "compromised_endpoint", "site_reference"),
     },
+    {
+        "id": "social_media_signal",
+        "code": "UC-15",
+        "label": "Social Media Signal",
+        "title": "Social Media Pharmacovigilance (Signal Detection)",
+        "summary": "Scans informal patient posts (Reddit/X), maps slang to medical symptoms/body systems, and flags reportable drug safety signals.",
+        "golden_fields": ("adverse_event", "symptom_class", "source_channel", "meddra_terms", "extracted_drug"),
+    },
+    {
+        "id": "patient_adherence",
+        "code": "UC-11",
+        "label": "Patient Adherence",
+        "title": "Patient Support & Medication Adherence Triage",
+        "summary": "Detects overlapping clinical misconceptions and financial barriers in patient support messages and routes to the right care team.",
+        "golden_fields": ("adherence_risk", "intervention", "detected_barriers", "extracted_drug"),
+    },
 )
 
 USE_CASE_MAP: dict[str, dict[str, Any]] = {uc["id"]: uc for uc in PHARMA_USE_CASES}
@@ -152,6 +168,18 @@ DEMO_MESSY_INPUTS: tuple[dict[str, str], ...] = (
         "use_case": "protocol_deviation",
         "label": "PD · PK Delay",
         "text": "Site 044 quick update — subject showed up 4 days late because of travel delay. PK blood draw ended up collected on Day 18 instead of protocol Day 14 window.",
+    },
+    {
+        "id": "demo_social",
+        "use_case": "social_media_signal",
+        "label": "Social · Signal",
+        "text": "Reddit post (u/migraine_mom): Started Xenopath last week for headaches. Pain is gone but my heart has been racing like crazy and I feel super dizzy every time I stand up. Anyone else?",
+    },
+    {
+        "id": "demo_psp",
+        "use_case": "patient_adherence",
+        "label": "PSP · Adherence",
+        "text": "PSP-1194 portal message: Hi, I missed my last two Xenopath injections because my joint pain completely went away so I figured I am cured. Also my new insurance has a $500 deductible I cannot afford out of pocket.",
     },
 )
 
@@ -463,17 +491,21 @@ class ChimeraBreakStopRuleValidator:
 
     @classmethod
     def detect_use_case(cls, text: str) -> str:
-        """Deterministically route unstructured text to one of the 4 Break-Stop cases."""
+        """Deterministically route unstructured text to one of the Break-Stop cases."""
         low = text.lower()
         ae_terms = ("adverse", "swelling", "swelled", "swollen", "breathing", "epi-pen", "epipen", "rash", "anaphylaxis", "hospital", "side effect", "er", "emergency room", "pt-", "reaction", "vomiting", "chest pain", "fever", "fevaer", "headache", "pain", "throat", "nausea")
         mlr_terms = ("cures", "cure", "no side effects", "zero side effects", "off-label", "prescribe for", "slide", "brochure", "sales rep", "promotional", "campaign", "draft copy", "100% safe", "guaranteed")
         pd_terms = ("pk blood", "pk draw", "protocol", "deviation", "site", "day 18", "day 14", "late", "out-of-window", "visit window", "dosing window", "capa", "consent")
         mir_terms = ("cyp3a4", "hepatic", "renal", "interaction", "contraindication", "atorvastatin", "dosing", "dr", "physician", "initiate", "safe to start", "inquiry")
+        social_terms = ("reddit", "twitter", "tweet", "tweeted", "social media", "forum", "heart racing", "heart has been racing", "racing like crazy", "super dizzy", "anyone else", "u/", "hashtag")
+        psp_terms = ("missed", "skipped", "refill", "deductible", "cannot afford", "can't afford", "out of pocket", "copay", "co-pay", "insurance", "cured", "went away", "adherence", "psp", "portal message", "injections", "financial")
         scores = {
             "adverse_event_triage": sum(1 for kw in ae_terms if cls._has_term(low, kw)),
             "mlr_compliance": sum(1 for kw in mlr_terms if cls._has_term(low, kw)),
             "protocol_deviation": sum(1 for kw in pd_terms if cls._has_term(low, kw)),
             "mir_routing": sum(1 for kw in mir_terms if cls._has_term(low, kw)),
+            "social_media_signal": sum(1 for kw in social_terms if cls._has_term(low, kw)),
+            "patient_adherence": sum(1 for kw in psp_terms if cls._has_term(low, kw)),
         }
         best_case = max(scores, key=scores.get)
         return best_case if scores[best_case] > 0 else "mir_routing"
@@ -538,6 +570,117 @@ class ChimeraBreakStopRuleValidator:
                     "seriousness_triggers": [],
                 },
                 break_stop_status="ESCALATE",
+            )
+
+        if use_case_id == "social_media_signal":
+            if any(self._has_term(combined, s) for s in ("reddit", "r/")):
+                source_ch = "Reddit"
+            elif any(self._has_term(combined, s) for s in ("twitter", "tweet", "tweeted")):
+                source_ch = "X / Twitter"
+            elif "forum" in combined:
+                source_ch = "Patient Forum"
+            else:
+                source_ch = "Social Post"
+
+            system_slang: list[tuple[tuple[str, ...], str, str, str]] = [
+                (("heart racing", "heart has been racing", "racing like crazy", "pounding heart", "palpitations", "fast heartbeat", "chest tightness", "chest pain"), "cardiovascular", "Palpitations", "Cardiac disorders"),
+                (("super dizzy", "dizzy", "dizziness", "vertigo", "lightheaded", "faint", "fainted", "blacked out", "blackout", "passed out", "weird"), "neurological", "Dizziness", "Nervous system disorders"),
+                (("can't breathe", "cant breathe", "breathing trouble", "short of breath", "shortness of breath", "wheezing"), "respiratory", "Dyspnoea", "Respiratory, thoracic and mediastinal disorders"),
+                (("throwing up", "puking", "vomiting", "nausea", "super sick", "stomach ache"), "gastrointestinal", "Nausea", "Gastrointestinal disorders"),
+                (("rash", "hives", "itchy", "itching", "swelling", "swelled", "swollen"), "dermatological", "Rash", "Skin and subcutaneous tissue disorders"),
+            ]
+            matched_systems: list[str] = []
+            meddra_terms: list[dict[str, str]] = []
+            seen_pt: set[str] = set()
+            for keywords, sys_name, pt, soc in system_slang:
+                if any(self._has_term(combined, kw) for kw in keywords):
+                    if sys_name not in matched_systems:
+                        matched_systems.append(sys_name)
+                    if pt not in seen_pt:
+                        seen_pt.add(pt)
+                        meddra_terms.append({"pt": pt, "soc": soc, "system": sys_name})
+
+            is_multi = len(matched_systems) >= 2
+            sym_class = "multiple_systems" if is_multi else (matched_systems[0] if matched_systems else "none")
+            severe_signal = any(self._has_term(combined, kw) for kw in ("heart racing", "racing like crazy", "chest pain", "can't breathe", "cant breathe", "blacked out", "fainted", "passed out"))
+
+            if matched_systems:
+                flags.append("social_ae_signal_detected")
+                if is_multi:
+                    flags.append("multiple_organ_systems")
+                if severe_signal:
+                    flags.append("priority_cardiac_or_respiratory_signal")
+                return BreakStopRuleResult(
+                    use_case_id=use_case_id,
+                    rule_flags=flags,
+                    deterministic_fields={
+                        "adverse_event": "yes_reportable",
+                        "symptom_class": sym_class,
+                        "source_channel": source_ch,
+                        "affected_systems": matched_systems,
+                        "meddra_terms": meddra_terms,
+                    },
+                    break_stop_status="HARD_BLOCK" if (is_multi or severe_signal) else "ESCALATE",
+                )
+            flags.append("no_reportable_social_ae")
+            return BreakStopRuleResult(
+                use_case_id=use_case_id,
+                rule_flags=flags,
+                deterministic_fields={
+                    "adverse_event": "no_adverse_event",
+                    "symptom_class": "none",
+                    "source_channel": source_ch,
+                    "affected_systems": [],
+                    "meddra_terms": [],
+                },
+                break_stop_status="PASS",
+            )
+
+        if use_case_id == "patient_adherence":
+            clinical_terms = ("pain went away", "feel cured", "am cured", "i'm cured", "cured", "feel fine", "feel better", "don't need", "dont need", "no longer need", "stopped taking", "feel healthy")
+            financial_terms = ("deductible", "can't afford", "cant afford", "cannot afford", "out of pocket", "copay", "co-pay", "too expensive", "expensive", "cost", "insurance", "financial", "money")
+            ae_drop_terms = ("side effect", "side effects", "made me sick", "terrible reaction", "allergic", "bad reaction", "throwing up", "rash")
+
+            has_clinical = any(self._has_term(combined, t) for t in clinical_terms)
+            has_financial = any(self._has_term(combined, t) for t in financial_terms) or bool(re.search(r"\$\s*\d+", combined))
+            has_ae_drop = any(self._has_term(combined, t) for t in ae_drop_terms)
+
+            barriers: list[str] = []
+            if has_clinical:
+                barriers.append("Clinical misconception (perceived cure / symptom relief)")
+                flags.append("perceived_efficacy_barrier")
+            if has_financial:
+                barriers.append("Financial barrier (cost / deductible / insurance)")
+                flags.append("financial_toxicity_barrier")
+            if has_ae_drop:
+                barriers.append("Tolerability / adverse event dropout risk")
+                flags.append("adverse_event_dropout_risk")
+
+            missed_match = re.search(r"(missed|skipped)\s+(?:my\s+)?(?:last\s+)?(?:(?:\w+|\d+)\s+){0,2}(doses|dose|injections|injection|refills|refill|visits|visit)\b", combined)
+            missed_summary = missed_match.group(0).strip() if missed_match else "not specified"
+
+            if len(barriers) >= 2:
+                risk, action, status = "multiple_barriers", "multidisciplinary_escalation", "HARD_BLOCK"
+            elif has_ae_drop:
+                risk, action, status = "adverse_event_dropout", "pharmacist_ae_review", "HARD_BLOCK"
+            elif has_clinical:
+                risk, action, status = "perceived_efficacy", "nurse_educator", "ESCALATE"
+            elif has_financial:
+                risk, action, status = "financial_barrier", "financial_counselor", "ESCALATE"
+            else:
+                risk, action, status = "low_risk", "routine_reminder", "PASS"
+                flags.append("no_adherence_barrier_detected")
+
+            return BreakStopRuleResult(
+                use_case_id=use_case_id,
+                rule_flags=flags,
+                deterministic_fields={
+                    "adherence_risk": risk,
+                    "intervention": action,
+                    "detected_barriers": barriers,
+                    "missed_therapy_note": missed_summary,
+                },
+                break_stop_status=status,
             )
 
         if use_case_id == "mlr_compliance":
@@ -689,6 +832,24 @@ class ChimeraBreakStopRuleValidator:
                 "symptoms": _safe_str_list(model_c_json.get("symptoms") or extracted.get("symptoms")),
                 "seriousness_triggers": det["seriousness_triggers"],
                 "clinical_rationale": str(model_c_json.get("clinical_rationale") or model_c_json.get("summary") or "Classified via deterministic seriousness rules."),
+            })
+        elif use_case_id == "social_media_signal":
+            base.update({
+                "adverse_event": det["adverse_event"],
+                "symptom_class": det["symptom_class"],
+                "source_channel": det["source_channel"],
+                "meddra_terms": det.get("meddra_terms", []),
+                "extracted_drug": drug,
+                "clinical_rationale": str(model_c_json.get("clinical_rationale") or "Mapped patient slang against pharmacovigilance signal detection rules."),
+            })
+        elif use_case_id == "patient_adherence":
+            base.update({
+                "adherence_risk": det["adherence_risk"],
+                "intervention": det["intervention"],
+                "detected_barriers": det.get("detected_barriers", []),
+                "missed_therapy_note": det.get("missed_therapy_note", "not specified"),
+                "extracted_drug": drug,
+                "clinical_rationale": str(model_c_json.get("clinical_rationale") or "Evaluated patient support message for overlapping clinical and financial adherence barriers."),
             })
         elif use_case_id == "mlr_compliance":
             phrases = sorted(set(det["flagged_phrases"] + _safe_str_list(model_c_json.get("flagged_phrases"))))
@@ -1119,6 +1280,22 @@ class ChimeraPharmaGraphCoordinator:
                 lines.append(f"- **Safety Triggers:** {', '.join(_human(t) for t in trigs)}")
             if golden.get("clinical_rationale"):
                 lines.append(f"\n{golden['clinical_rationale']}")
+        elif uc == "social_media_signal":
+            lines.append(f"**Decision (`{status.replace('_', ' ')}`):** {_human(golden.get('adverse_event'))} — **{_human(golden.get('symptom_class'))}**")
+            lines.append(f"- **Source:** {golden.get('source_channel', 'Social Post')} · **Product:** {golden.get('extracted_drug', 'unspecified')}")
+            mterms = golden.get("meddra_terms") or []
+            if mterms:
+                lines.append("- **Mapped MedDRA Terms:** " + ", ".join(f"{m['pt']} [{m['soc']}]" for m in mterms))
+            if golden.get("clinical_rationale"):
+                lines.append(f"\n{golden['clinical_rationale']}")
+        elif uc == "patient_adherence":
+            lines.append(f"**Decision (`{status.replace('_', ' ')}`):** {_human(golden.get('adherence_risk'))} → **{_human(golden.get('intervention'))}**")
+            lines.append(f"- **Product:** {golden.get('extracted_drug', 'unspecified')} · **Missed Therapy:** {golden.get('missed_therapy_note', 'not specified')}")
+            barriers = golden.get("detected_barriers") or []
+            if barriers:
+                lines.append("- **Detected Barriers:** " + "; ".join(str(b) for b in barriers))
+            if golden.get("clinical_rationale"):
+                lines.append(f"\n{golden['clinical_rationale']}")
         elif uc == "mlr_compliance":
             lines.append(f"**Decision (`{status.replace('_', ' ')}`):** {_human(golden.get('compliance'))} (Risk **{golden.get('risk_score', 0)}/2**)")
             lines.append(f"- **Product:** {golden.get('extracted_drug', 'unspecified')}")
@@ -1404,23 +1581,160 @@ class ChimeraPharmaGraphCoordinator:
             elif ntype == "guardrail":
                 model_used = "break-stop"
                 mode = str(cfg.get("mode") or "auto").lower()
-                combined_text = " ".join([text, *upstream_texts])
+                # Evaluate strict rules against factual intake text so LLM negations cannot false-trigger alerts.
+                combined_text = text
                 uc_id = self.rules.detect_use_case(combined_text) if mode in ("", "auto") else mode
                 if uc_id not in USE_CASE_MAP:
                     uc_id = "mir_routing"
                 rres = self.rules.evaluate(uc_id, combined_text, {})
+                det_fields = dict(rres.deterministic_fields)
+                low_all = combined_text.lower()
+
+                # Authentic domain enrichment for the 2 flagship flows.
+                header_lines: list[str] = []
+                if uc_id == "adverse_event_triage":
+                    meddra_map = [
+                        (("anaphylaxis", "epi-pen", "epipen"), "Anaphylactic reaction", "Immune system disorders"),
+                        (("lip swelling", "lips swelled", "swelling", "swelled", "swollen", "angioedema"), "Angioedema", "Skin and subcutaneous tissue disorders"),
+                        (("breathing trouble", "shortness of breath", "dyspnea", "dyspnoea"), "Dyspnoea", "Respiratory, thoracic and mediastinal disorders"),
+                        (("rash", "hives", "urticaria"), "Rash", "Skin and subcutaneous tissue disorders"),
+                        (("fever", "fevaer", "pyrexia"), "Pyrexia", "General disorders and administration site conditions"),
+                        (("headache", "migraine"), "Headache", "Nervous system disorders"),
+                        (("nausea",), "Nausea", "Gastrointestinal disorders"),
+                        (("vomiting",), "Vomiting", "Gastrointestinal disorders"),
+                        (("chest pain",), "Chest pain", "General disorders and administration site conditions"),
+                        (("throat", "sore throat"), "Oropharyngeal pain", "Respiratory, thoracic and mediastinal disorders"),
+                    ]
+                    meddra_terms = []
+                    seen_pt: set[str] = set()
+                    for keys, pt, soc in meddra_map:
+                        if any(self.rules._has_term(low_all, k) for k in keys) and pt not in seen_pt:
+                            seen_pt.add(pt)
+                            meddra_terms.append({"pt": pt, "soc": soc})
+                    if any(self.rules._has_term(low_all, k) for k in ("death", "fatal", "life-threatening")):
+                        timeline = "7-Day Fatal / Life-Threatening Expedited Alert (E2B/R3)"
+                    elif rres.break_stop_status == "HARD_BLOCK":
+                        timeline = "15-Day Expedited SUSAR / ICSR Alert (FDA/EMA)"
+                    elif rres.break_stop_status == "PASS":
+                        timeline = "Routine PBRER / PSUR Aggregate Reporting"
+                    else:
+                        timeline = "Follow-Up Query Required (Missing Minimum 4 ICSR Elements)"
+
+                    case_ref = f"ICSR-2026-{trace_id[-6:].upper()}"
+                    det_fields.update({
+                        "icsr_case_id": case_ref,
+                        "meddra_coding": meddra_terms,
+                        "ich_e2d_criteria": rres.deterministic_fields.get("seriousness_triggers") or ["None met"],
+                        "reporting_timeline": timeline,
+                        "pbrer_dsur_flag": "Required" if rres.break_stop_status in ("HARD_BLOCK", "PASS") else "Pending follow-up",
+                    })
+                    pt_label = ", ".join(f"{m['pt']} [{m['soc']}]" for m in meddra_terms) or "Unmapped (manual MedDRA review)"
+                    header_lines = [
+                        f"=== PHARMACOVIGILANCE ICSR DETERMINATION ({case_ref}) ===",
+                        f"Classification: {det_fields.get('event_classification', '').replace('_', ' ').title()}",
+                        f"Break-Stop Gate: {rres.break_stop_status.replace('_', ' ')}",
+                        f"Reporting Timeline: {timeline}",
+                        f"ICH-E2D Seriousness Criteria: {', '.join(str(x).replace('_', ' ') for x in det_fields['ich_e2d_criteria'])}",
+                        f"MedDRA PT [SOC]: {pt_label}",
+                        f"DSUR / PBRER Log: {det_fields['pbrer_dsur_flag']}",
+                    ]
+                elif uc_id == "protocol_deviation":
+                    dev_cat = str(det_fields.get("deviation_category") or "minor_deviation")
+                    severity_map = {
+                        "critical_deviation": ("CRITICAL", "Immediate IRB/EC & Sponsor Notification + Protocol Amendment", "Exclude from PP & ITT Review"),
+                        "major_deviation": ("MAJOR", "Site Retraining + CAPA Plan + Monitoring Visit", "Evaluate for Per-Protocol (PP) Exclusion"),
+                        "minor_deviation": ("MINOR", "Document in Trial Master File (TMF) Only", "No Material Statistical Impact"),
+                    }
+                    sev_lbl, capa_action, stat_impact = severity_map.get(dev_cat, severity_map["minor_deviation"])
+                    pd_ref = f"PD-2026-{trace_id[-6:].upper()}"
+                    det_fields.update({
+                        "deviation_id": pd_ref,
+                        "ich_gcp_severity": sev_lbl,
+                        "irb_ec_notification": "Required" if sev_lbl in ("CRITICAL", "MAJOR") else "Not Required",
+                        "data_integrity_impact": stat_impact,
+                        "capa_disposition": capa_action,
+                        "tmf_filing": "Mandatory (Section 5.2 / Deviation Log)",
+                    })
+                    header_lines = [
+                        f"=== ICH-GCP E6(R2) PROTOCOL DEVIATION DETERMINATION ({pd_ref}) ===",
+                        f"Severity Grade: {sev_lbl} ({dev_cat.replace('_', ' ').title()})",
+                        f"Break-Stop Gate: {rres.break_stop_status.replace('_', ' ')}",
+                        f"Detected Delay: {det_fields.get('detected_delay', 'not_specified')}",
+                        f"Affected Endpoint: {det_fields.get('compromised_endpoint', 'none_identified')}",
+                        f"IRB / EC Notification: {det_fields['irb_ec_notification']}",
+                        f"Data Integrity Impact: {stat_impact}",
+                        f"CAPA Disposition: {capa_action}",
+                    ]
+                elif uc_id == "social_media_signal":
+                    sm_ref = f"SM-2026-{trace_id[-6:].upper()}"
+                    mterms = det_fields.get("meddra_terms") or []
+                    pt_label = ", ".join(f"{m['pt']} [{m['soc']}]" for m in mterms) or "Unmapped (manual PV review)"
+                    systems_label = ", ".join(s.title() for s in (det_fields.get("affected_systems") or [])) or "None"
+                    ae_flag = str(det_fields.get("adverse_event") or "no_adverse_event").replace("_", " ").upper()
+                    sym_cls = str(det_fields.get("symptom_class") or "none").replace("_", " ").title()
+                    pv_route = "Urgent PV Signal Intake (Log for E2B/R3 Verification)" if rres.break_stop_status in ("HARD_BLOCK", "ESCALATE") else "Archive as Non-AE Listening Item"
+                    det_fields.update({
+                        "signal_id": sm_ref,
+                        "pv_routing": pv_route,
+                        "icsr_followup": "Verify identifiable patient & drug mention per ICH-E2D",
+                    })
+                    header_lines = [
+                        f"=== SOCIAL MEDIA PHARMACOVIGILANCE SIGNAL ({sm_ref}) ===",
+                        f"Source Channel: {det_fields.get('source_channel', 'Social Post')}",
+                        f"Adverse Event Reportable: {ae_flag}",
+                        f"Break-Stop Gate: {rres.break_stop_status.replace('_', ' ')}",
+                        f"Symptom Classification: {sym_cls} ({systems_label})",
+                        f"Mapped MedDRA PT [SOC]: {pt_label}",
+                        f"PV Action: {pv_route}",
+                    ]
+                elif uc_id == "patient_adherence":
+                    psp_ref = f"PSP-2026-{trace_id[-6:].upper()}"
+                    risk_lbl = str(det_fields.get("adherence_risk") or "low_risk").replace("_", " ").title()
+                    interv_lbl = str(det_fields.get("intervention") or "routine_reminder").replace("_", " ").title()
+                    barriers = det_fields.get("detected_barriers") or []
+                    barrier_txt = "; ".join(barriers) if barriers else "None identified"
+                    team_map = {
+                        "multidisciplinary_escalation": "Nurse Educator + Financial Counselor (Dual Outreach)",
+                        "pharmacist_ae_review": "Clinical Pharmacist + Pharmacovigilance Intake",
+                        "nurse_educator": "Nurse Educator (Clinical Misconception Counseling)",
+                        "financial_counselor": "Financial Counselor / Co-Pay Assistance Team",
+                        "routine_reminder": "Automated Refill Reminder Only",
+                    }
+                    care_team = team_map.get(str(det_fields.get("intervention") or ""), "Standard PSP Support")
+                    det_fields.update({
+                        "psp_case_id": psp_ref,
+                        "assigned_care_team": care_team,
+                    })
+                    header_lines = [
+                        f"=== PATIENT SUPPORT & ADHERENCE TRIAGE ({psp_ref}) ===",
+                        f"Adherence Risk: {risk_lbl}",
+                        f"Break-Stop Gate: {rres.break_stop_status.replace('_', ' ')}",
+                        f"Intervention Routing: {interv_lbl}",
+                        f"Assigned Care Team: {care_team}",
+                        f"Missed Therapy Note: {det_fields.get('missed_therapy_note', 'not specified')}",
+                        f"Detected Barriers: {barrier_txt}",
+                    ]
+
                 status = "bad" if rres.break_stop_status == "HARD_BLOCK" else "warn" if rres.break_stop_status == "ESCALATE" else "ok"
+                upstream_body = "\n\n".join(t for t in upstream_texts if t.strip() and t.strip() != text)
+                combined_out = ("\n".join(header_lines) + ("\n\n--- Case Analysis ---\n" + upstream_body if upstream_body else "")) if header_lines else (upstream_body or text)
                 result_obj = {
                     "use_case_id": uc_id,
                     "break_stop_status": rres.break_stop_status,
                     "rule_flags": rres.rule_flags,
-                    "deterministic_fields": rres.deterministic_fields,
-                    "text": "\n\n".join(t for t in upstream_texts if t.strip() and t.strip() != text) or text,
+                    "deterministic_fields": det_fields,
+                    "text": combined_out,
                     "citations": upstream_cites,
                 }
             else:  # output
                 model_used = "output"
                 best_text = next((str(u["text"]) for u in reversed(list(upstream.values())) if u.get("text")), text)
+                if upstream_cites:
+                    cite_footer = "\n\nReferenced Trials:\n" + "\n".join(
+                        f"• {c.get('nct_id', 'N/A')} | {c.get('sponsor', '')} | {c.get('phase', '')} | {c.get('condition', '')}"
+                        for c in upstream_cites[:4]
+                    )
+                    best_text = best_text + cite_footer
                 result_obj = {
                     "text": best_text,
                     "citations": upstream_cites,

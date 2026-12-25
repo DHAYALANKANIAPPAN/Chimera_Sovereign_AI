@@ -13,7 +13,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chimera Sovereign AI</title>
   <link rel="icon" type="image/svg+xml" href="assets/chimera_brand_mark.svg" />
-  <link rel="stylesheet" href="chimera_workspace_theme.css?v=29" />
+  <link rel="stylesheet" href="chimera_workspace_theme.css?v=37" />
 </head>
 <body>
   <div class="shell">
@@ -124,16 +124,7 @@
               <div class="profile-popover-sep"></div>
               <button class="profile-menu-item" id="menuEditProfileBtn" role="menuitem" type="button">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                <span>Profile</span>
-              </button>
-              <button class="profile-menu-item" id="menuSettingsBtn" role="menuitem" type="button">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                <span>Gateway Settings</span>
-              </button>
-              <div class="profile-popover-sep"></div>
-              <button class="profile-menu-item is-danger" id="menuLogoutBtn" role="menuitem" type="button">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-                <span>Log out</span>
+                <span>Edit Profile</span>
               </button>
             </div>
           </div>
@@ -151,12 +142,12 @@
             <div class="kpi-card highlight">
               <div class="kpi-label">Total Requests</div>
               <div class="kpi-value" id="kpiRequests">0</div>
-              <div class="kpi-note" id="kpiRequestsNote">Logged locally in SQLite</div>
+              <div class="kpi-note" id="kpiRequestsNote">Recorded in audit log</div>
             </div>
             <div class="kpi-card">
               <div class="kpi-label">Avg Response Time</div>
               <div class="kpi-value" id="kpiAvgLatency">—</div>
-              <div class="kpi-note" id="kpiLatencyNote">Non-blocked local inference</div>
+              <div class="kpi-note" id="kpiLatencyNote">Completed requests</div>
             </div>
             <div class="kpi-card">
               <div class="kpi-label">Masked Prompts</div>
@@ -192,7 +183,7 @@
           <div class="card">
             <div class="card-head" style="flex-wrap:wrap;gap:12px;">
               <div>
-                <h2 class="card-title">Local Request Activity</h2>
+                <h2 class="card-title">Request Activity</h2>
                 <p class="card-sub" id="dashChartSub">Grouped served vs blocked requests over the last 7 days</p>
               </div>
               <div class="dash-chart-controls">
@@ -215,7 +206,7 @@
             <div class="card-head">
               <div>
                 <h2 class="card-title">Recent Requests</h2>
-                <p class="card-sub">Latest real entries from local SQLite audit log</p>
+                <p class="card-sub">Latest entries from audit log</p>
               </div>
             </div>
             <div class="table-wrap">
@@ -232,7 +223,7 @@
             <div class="card-head" style="margin-bottom:10px;">
               <div>
                 <h2 class="card-title">Host Hardware Snapshot</h2>
-                <p class="card-sub">Live values read directly from this machine</p>
+                <p class="card-sub">Live runtime status</p>
               </div>
             </div>
             <div class="hw-strip" id="hostTelemetryBody"></div>
@@ -291,7 +282,7 @@
                   <div class="ws-composer-toolbar" style="justify-content:flex-end;">
                     <div class="ws-tool-group ws-tool-group-left hidden" aria-hidden="true">
                       <input id="wsFileInput" type="file" multiple accept=".txt,.md,.markdown,.csv,.tsv,.json,.py,.go,.sql,.html,.htm,.css,.svg,.js,.mjs,.ts,.tsx,.jsx,.yaml,.yml,.toml,.ini,.sh,.xml,.log" class="hidden" aria-hidden="true" />
-                      <button class="ws-attach-btn hidden" id="wsAttachBtn" type="button" title="Attach local text or code file" aria-label="Attach file">
+                      <button class="ws-attach-btn hidden" id="wsAttachBtn" type="button" title="Attach text or code file" aria-label="Attach file">
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                       </button>
                     </div>
@@ -303,7 +294,7 @@
                           <span id="wsModelDropLabel">Auto</span>
                           <svg class="ws-drop-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
                         </button>
-                        <div class="ws-model-drop-menu" id="wsModelDropMenu" role="listbox" aria-label="Available local models">
+                        <div class="ws-model-drop-menu" id="wsModelDropMenu" role="listbox" aria-label="Available models">
                           <span class="ws-model-drop-pill" id="wsModelDropPill" aria-hidden="true"></span>
                         </div>
                       </div>
@@ -382,7 +373,7 @@
                   <span class="gw-preset-tag info">Internal</span>
                   <span class="gw-preset-title">Internal Code Query</span>
                 </button>
-                <button class="gw-preset-btn" type="button" data-gw-preset="Give three concise tips for running open-source language models privately on a laptop.">
+                <button class="gw-preset-btn" type="button" data-gw-preset="Give three concise tips for running open-source language models securely in an enterprise.">
                   <span class="gw-preset-tag sov">Public</span>
                   <span class="gw-preset-title">Public Prompt</span>
                 </button>
@@ -402,9 +393,9 @@
 
               <!-- Prompt Box -->
               <form id="gatewayForm" class="gw-prompt-form">
-                <textarea class="gw-prompt-textarea" id="gatewayInput" rows="3" placeholder="Write a prompt or click a preset above to test policy classification, masking, routing, and SQLite audit logging…"></textarea>
+                <textarea class="gw-prompt-textarea" id="gatewayInput" rows="3" placeholder="Enter a prompt to run policy checks…"></textarea>
                 <div class="gw-prompt-actions">
-                  <span class="card-sub">Ctrl+Enter to send · Local Ollama SSE stream</span>
+                  <span class="card-sub">Ctrl+Enter to send</span>
                   <div style="display:flex;gap:8px;align-items:center;">
                     <button class="btn-ghost btn-sm" id="clearChatBtn" type="button">Clear</button>
                     <button class="btn-secondary btn-sm hidden" id="gatewayStopBtn" type="button">Stop</button>
@@ -416,7 +407,7 @@
               <!-- Streamed Response Box -->
               <div class="gw-response-wrap claude-font" id="chatThread"></div>
 
-              <!-- 4-Metric Bottom Strip -->
+              <!-- 3-Metric Bottom Strip -->
               <div class="gw-metrics-strip">
                 <div class="gw-metric-item">
                   <span class="gw-metric-label">Time to First Token</span>
@@ -429,10 +420,6 @@
                 <div class="gw-metric-item">
                   <span class="gw-metric-label">Tokens (in/out)</span>
                   <span class="gw-metric-val" id="gwMetricTokens">—</span>
-                </div>
-                <div class="gw-metric-item">
-                  <span class="gw-metric-label">Local Cost</span>
-                  <span class="gw-metric-val" id="gwMetricCost">₹0.00</span>
                 </div>
               </div>
             </div>
@@ -478,7 +465,7 @@
           <div class="card">
             <div class="card-head" style="flex-wrap:wrap;gap:10px;">
               <div>
-                <h2 class="card-title">Installed Local Models</h2>
+                <h2 class="card-title">Installed Models</h2>
                 <p class="card-sub">Live from Ollama (<code>/api/tags</code> &amp; <code>/api/ps</code>). One model stays loaded in RAM at a time.</p>
               </div>
               <button class="btn-secondary btn-sm" id="modelsRefreshRamBtn" type="button">Refresh RAM Status</button>
@@ -490,7 +477,7 @@
             <div class="card-head">
               <div>
                 <h2 class="card-title">Smart Auto-Router Rules</h2>
-                <p class="card-sub">How Chimera picks the right local model automatically when Auto mode is selected.</p>
+                <p class="card-sub">How Chimera selects a model automatically when Auto mode is active.</p>
               </div>
             </div>
             <div class="table-wrap">
@@ -589,8 +576,8 @@
           <div class="card hidden" id="policyAuditPanel">
             <div class="card-head">
               <div>
-                <h2 class="card-title">SQLite Audit Log</h2>
-                <p class="card-sub">Every prompt inspected by Model Gateway is saved locally on disk</p>
+                <h2 class="card-title">Audit Log</h2>
+                <p class="card-sub">Every prompt inspected by Model Gateway is recorded</p>
               </div>
             </div>
             <div class="table-wrap">
@@ -621,7 +608,7 @@
                 <div class="card-head">
                   <div>
                     <h2 class="card-title" id="activeScenarioTitle">Select a Check</h2>
-                    <p class="card-sub" id="activeScenarioDesc">Runs live loopback probes against Ollama, SQLite WAL, and local fallback models.</p>
+                    <p class="card-sub" id="activeScenarioDesc">Runs live checks against the model runtime, audit store, and fallback models.</p>
                   </div>
                   <button class="btn-primary" id="runScenarioBtn" type="button">Run Check</button>
                 </div>
@@ -658,7 +645,7 @@
               </div>
 
               <div class="card">
-                <div class="card-head"><h2 class="card-title">Saved Check Runs (SQLite)</h2></div>
+                <div class="card-head"><h2 class="card-title">Saved Check Runs</h2></div>
                 <div class="table-wrap">
                   <table>
                     <thead><tr><th>Time (UTC)</th><th>Check</th><th>Passing</th><th>Gaps</th><th>Health</th></tr></thead>
@@ -679,11 +666,10 @@
                 <button class="btn-secondary btn-sm ab-panel-toggle active" id="abTogglePaletteBtn" type="button" aria-pressed="true" title="Toggle Left Node Palette">Nodes</button>
                 <span class="ab-live-pill" id="abLivePill"><span class="ab-live-dot"></span>Live</span>
                 <select class="ab-flow-select" id="abFlowSelect" aria-label="Switch saved flow" title="Switch saved flow"></select>
-                <input class="ab-flow-name" id="abFlowName" type="text" value="Pharma RAG Agent" aria-label="Flow name" />
+                <input class="ab-flow-name hidden" id="abFlowName" type="text" value="Pharmacovigilance — ICSR AE Triage" aria-label="Flow name" autocomplete="off" />
                 <span class="ab-counts" id="abCounts">0 nodes, 0 connections</span>
               </div>
               <div class="ab-toolbar-right">
-                <span class="ab-dataset-meta" id="pharmaDatasetNote">13,748 trials · 1,620 vectors</span>
                 <button class="btn-secondary btn-sm" id="abAutoLayoutBtn" type="button" title="Arrange nodes by parallel wave">Auto-layout</button>
                 <button class="btn-secondary btn-sm" id="abValidateBtn" type="button">Validate</button>
                 <button class="btn-primary btn-sm" id="abSaveBtn" type="button">Save Flow</button>
@@ -711,7 +697,7 @@
                   <div class="ab-pal-group">Reasoning</div>
                   <div class="ab-pal-item" draggable="true" data-node-type="agent">
                     <span class="ab-pal-icon tone-orange">AI</span>
-                    <div><div class="ab-pal-name">Agent / LLM</div><div class="ab-pal-sub">Pick any local model</div></div>
+                    <div><div class="ab-pal-name">Agent / LLM</div><div class="ab-pal-sub">Select any model</div></div>
                   </div>
                   <div class="ab-pal-item" draggable="true" data-node-type="router">
                     <span class="ab-pal-icon tone-amber">RT</span>
@@ -744,7 +730,7 @@
               <div class="ab-canvas-wrap" id="abCanvasWrap">
                 <svg class="ab-edges-svg" id="abEdgesSvg" aria-hidden="true"></svg>
                 <div class="ab-nodes-layer" id="abNodesLayer"></div>
-                <div class="ab-canvas-hint">Drag nodes from left · Drag from right dot (●) to left dot (●) to connect · Click a wire to remove</div>
+                <div class="ab-canvas-hint">Click or drag nodes from left · Drag from right dot (●) to left dot (●) to connect · Click a wire to remove</div>
               </div>
 
               <!-- Right Column: Playground | Settings | Traces -->
@@ -762,17 +748,20 @@
                       <div class="ab-play-empty-title">Test this flow</div>
                       <div class="ab-play-empty-sub">Send a message and watch it execute across parallel waves on the canvas.</div>
                       <div class="ab-play-prompts">
-                        <button class="ab-quick-prompt" type="button" data-prompt="Summarize Phase 2 melanoma trials by Sanofi and key outcomes.">Summarize Phase 2 melanoma trials by Sanofi</button>
-                        <button class="ab-quick-prompt" type="button" data-prompt="Patient taking Lumivax developed lip swelling and breathing trouble. Went to ER for epi-pen.">Test adverse event safety guardrail</button>
-                        <button class="ab-quick-prompt" type="button" data-prompt="Compare leukemia trials in data/sovereign.db for NCT00003305.">Lookup trial NCT00003305</button>
+                        <button class="ab-quick-prompt" type="button" data-prompt="PT-88492 taking Lumivax developed severe lip swelling, breathing trouble, and rash. Went to ER and received epi-pen immediately.">Serious AE · 15-Day SUSAR Alert (Anaphylaxis / ER)</button>
+                        <button class="ab-quick-prompt" type="button" data-prompt="Reddit post (u/migraine_mom): Started Xenopath last week for headaches. Pain is gone but my heart has been racing like crazy and I feel super dizzy every time I stand up. Anyone else?">Social Media Signal · Reddit Slang AE (Cardio / Neuro)</button>
+                        <button class="ab-quick-prompt" type="button" data-prompt="PSP-1194 portal message: Hi, I missed my last two Xenopath injections because my joint pain completely went away so I figured I am cured. Also my new insurance has a $500 deductible I cannot afford out of pocket.">Patient Support · Adherence Triage (Dual Barrier)</button>
+                        <button class="ab-quick-prompt" type="button" data-prompt="Subject reported mild fever, sore throat, and headache two days after dosing. Resolved at home without hospitalization.">Non-Serious AE · Routine PBRER (Pyrexia / Headache)</button>
+                        <button class="ab-quick-prompt" type="button" data-prompt="Site 044 (NCT00003305): Subject arrived 4 days late. PK blood draw collected on Day 18 instead of protocol Day 14 window.">Protocol Deviation · Late PK Draw (CAPA · NCT00003305)</button>
                       </div>
                     </div>
                   </div>
                   <div class="ab-play-compose">
-                    <textarea id="abPlayInput" rows="2" placeholder="Ask your flow something…"></textarea>
+                    <textarea id="abPlayInput" rows="2" placeholder="Ask your flow"></textarea>
                     <div class="ab-play-actions">
                       <span class="ab-play-status" id="abPlayStatus">Ready</span>
-                      <div style="display:flex;gap:6px;">
+                      <div style="display:flex;gap:6px;align-items:center;">
+                        <button class="btn-ghost btn-sm hidden" id="abPlayClearBtn" type="button">Clear</button>
                         <button class="btn-secondary btn-sm hidden" id="abPlayStopBtn" type="button">Stop</button>
                         <button class="btn-primary btn-sm" id="abPlayRunBtn" type="button">Run Flow</button>
                       </div>
@@ -783,7 +772,7 @@
                 <!-- Tab 2: Node Settings Inspector -->
                 <div class="ab-tab-pane hidden" id="abPaneSettings">
                   <div id="abSettingsBody" class="ab-settings-body">
-                    <div class="ab-play-empty-sub" style="padding:20px 4px;text-align:center;">Click any node on the canvas to configure its local model, prompt, or parameters.</div>
+                    <div class="ab-play-empty-sub" style="padding:20px 4px;text-align:center;">Click any node on the canvas to configure its model, prompt, or parameters.</div>
                   </div>
                 </div>
 
@@ -830,7 +819,7 @@
       </div>
       <div class="field-row">
         <div class="field"><label for="depUsedBy">Used By</label><input id="depUsedBy" value="Internal" /></div>
-        <div class="field"><label for="depReplacement">Fallback Replacement</label><input id="depReplacement" placeholder="Local Ollama 7B" /></div>
+        <div class="field"><label for="depReplacement">Fallback Replacement</label><input id="depReplacement" placeholder="Backup Model 7B" /></div>
       </div>
       <div class="field"><label for="depOwner">Owner</label><input id="depOwner" value="AI platform" /></div>
       <div class="modal-foot">
@@ -845,10 +834,10 @@
     <form class="modal-card" id="modelForm">
       <div class="modal-head"><h3>Register Model</h3><button class="icon-btn" data-close-modal="modelModal" type="button">×</button></div>
       <div class="field"><label for="modelNameInput">Model Tag</label><input id="modelNameInput" required placeholder="e.g., llama3.2:3b" /></div>
-      <div class="field"><label for="modelLocationInput">Location</label><input id="modelLocationInput" value="Local host (127.0.0.1)" /></div>
+      <div class="field"><label for="modelLocationInput">Location</label><input id="modelLocationInput" value="Private Node" /></div>
       <div class="field-row">
         <div class="field"><label for="modelTypeInput">Weight Type</label><input id="modelTypeInput" value="Open weight · Chat" /></div>
-        <div class="field"><label for="modelSovInput">Sovereign Route?</label><select id="modelSovInput"><option value="true">Yes — Local / Sovereign</option><option value="false">No — External API (policy test)</option></select></div>
+        <div class="field"><label for="modelSovInput">Sovereign Route?</label><select id="modelSovInput"><option value="true">Yes — Sovereign</option><option value="false">No — External API (policy test)</option></select></div>
       </div>
       <div class="field"><label for="modelNotesInput">Notes</label><textarea id="modelNotesInput" rows="2" placeholder="Hardware sizing or role notes"></textarea></div>
       <div class="modal-foot">
@@ -877,7 +866,6 @@
       <div class="modal-head"><h3>Gateway Settings</h3><button class="icon-btn" data-close-modal="settingsModal" type="button">×</button></div>
       <div class="field"><label for="settingTemp">Temperature</label><input id="settingTemp" type="number" min="0" max="1.5" step="0.1" value="0.4" /></div>
       <div class="field"><label for="settingSystemPrompt">System Prompt</label><textarea id="settingSystemPrompt" rows="3"></textarea></div>
-      <div class="card-sub">Backend automatically proxies to local Ollama at <code>http://127.0.0.1:11434</code> with <code>OLLAMA_NO_CLOUD=1</code> compatibility.</div>
       <div class="modal-foot">
         <button class="btn-secondary" data-close-modal="settingsModal" type="button">Cancel</button>
         <button class="btn-primary" type="submit">Save</button>
@@ -910,7 +898,7 @@
         <h3 id="deleteChatTitle">Delete this chat?</h3>
         <button class="icon-btn" data-close-modal="deleteChatModal" type="button" aria-label="Close">×</button>
       </div>
-      <p class="card-sub" id="deleteChatDesc" style="margin:0 0 16px;">This conversation will be removed from your local chat history.</p>
+      <p class="card-sub" id="deleteChatDesc" style="margin:0 0 16px;">This conversation will be removed from your chat history.</p>
       <div class="modal-foot">
         <button class="btn-secondary" data-close-modal="deleteChatModal" type="button">Cancel</button>
         <button class="btn-danger" id="confirmDeleteChatBtn" type="button">Delete</button>
@@ -928,7 +916,7 @@
         <label for="profileDisplayNameInput">Display Name</label>
         <input id="profileDisplayNameInput" type="text" maxlength="40" required placeholder="Diviyan" />
       </div>
-      <p class="card-sub" style="margin:0 0 14px;">Stored locally in this browser. No cloud account or password is sent.</p>
+      <p class="card-sub" style="margin:0 0 14px;">Saved for this session.</p>
       <div class="modal-foot">
         <button class="btn-secondary" data-close-modal="profileModal" type="button">Cancel</button>
         <button class="btn-primary" type="submit">Save</button>
@@ -941,13 +929,13 @@
     <div class="logout-card">
       <img src="assets/chimera_brand_mark.svg" alt="Chimera logo" class="logout-logo" />
       <h2 id="logoutOverlayTitle">Signed out</h2>
-      <p class="card-sub">Your local session on <code>127.0.0.1:8080</code> is locked. No data left this machine.</p>
+      <p class="card-sub">Your session is locked.</p>
       <button class="btn-primary" id="signBackInBtn" type="button" style="width:100%;">Sign back in</button>
     </div>
   </div>
 
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="chimera_workspace_controller.js?v=29"></script>
+  <script src="chimera_workspace_controller.js?v=37"></script>
 </body>
 </html>

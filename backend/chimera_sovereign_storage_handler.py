@@ -168,9 +168,9 @@ class ChimeraSovereignStorageHandler:
             }
             runs_count = self._conn.execute("SELECT COUNT(*) FROM continuity_runs").fetchone()[0]
             real_templates = [
-                ("ollama_runtime", "Ollama Local Runtime", "Live probe of http://127.0.0.1:11434/api/tags and installed models.", now),
+                ("ollama_runtime", "Model Runtime", "Live check of the model runtime and installed models.", now),
                 ("ram_status", "RAM Slot & /api/ps", "Checks live loaded models against the 1-model RAM limit.", now),
-                ("sqlite_wal", "SQLite WAL Durability", "Verifies journal_mode=WAL, integrity_check, and DB file health.", now),
+                ("sqlite_wal", "Database Durability", "Verifies database integrity and storage health.", now),
                 ("fallback_models", "Fallback Model Availability", "Checks that alternate local chat models exist for failover.", now),
             ]
             if scen_count == 0:
@@ -218,35 +218,35 @@ class ChimeraSovereignStorageHandler:
                 "foreign_reach": "None",
                 "exit_time_days": 0,
                 "risk": "Low",
-                "used_by": "UI & Local API (127.0.0.1:8080)",
+                "used_by": "Web UI & API",
                 "replacement": "Restart python backend/chimera_sovereign_service.py",
                 "owner": "Local Host",
                 "exit_plan_ready": 1,
-                "exit_plan_note": "Zero-dependency stdlib HTTP service bound to 127.0.0.1:8080.",
+                "exit_plan_note": "Self-contained web and API service.",
             },
             {
-                "name": "Ollama Local Daemon",
+                "name": "Model Runtime Daemon",
                 "layer": "Infrastructure",
                 "foreign_reach": "None",
                 "exit_time_days": 0,
                 "risk": "Low",
                 "used_by": "Model Gateway & AI Workspace",
-                "replacement": "Restart local Ollama on 127.0.0.1:11434",
-                "owner": "Local Host",
+                "replacement": "Restart model runtime",
+                "owner": "System",
                 "exit_plan_ready": 1,
-                "exit_plan_note": "Loopback-only Ollama runtime with OLLAMA_NO_CLOUD=1.",
+                "exit_plan_note": "Managed model runtime service.",
             },
             {
-                "name": "SQLite Audit Store",
+                "name": "Audit Store",
                 "layer": "Data",
                 "foreign_reach": "None",
                 "exit_time_days": 0,
                 "risk": "Low",
                 "used_by": "Policies, Audit Logs & Continuity Runs",
-                "replacement": "Local DB file copy / restore",
-                "owner": "Local Host",
+                "replacement": "DB backup / restore",
+                "owner": "System",
                 "exit_plan_ready": 1,
-                "exit_plan_note": f"WAL-mode SQLite file at {self.db_path.name}.",
+                "exit_plan_note": "Structured audit and configuration store.",
             },
         ]
 
@@ -267,12 +267,12 @@ class ChimeraSovereignStorageHandler:
                 "foreign_reach": "None",
                 "exit_time_days": 0,
                 "risk": "Low",
-                "used_by": "Embeddings / Search" if is_embed else "Local Chat & Auto-Router",
-                "replacement": "Local re-index" if is_embed else fallback,
-                "owner": "Local Ollama",
+                "used_by": "Embeddings / Search" if is_embed else "Chat & Auto-Router",
+                "replacement": "Re-index embeddings" if is_embed else fallback,
+                "owner": "Ollama",
                 "exit_plan_ready": 1 if (is_embed or fallback != "None") else 0,
                 "exit_plan_note": (
-                    f"Installed locally ({size_gb} GB) in Ollama at 127.0.0.1:11434."
+                    f"Installed model ({size_gb} GB)."
                 ),
             })
 
@@ -694,80 +694,285 @@ class ChimeraSovereignStorageHandler:
 
     # ── Custom Drag-and-Drop Agent Flows ─────────────────────────────────────
     @staticmethod
-    def default_starter_flow() -> dict[str, Any]:
-        """Return starter parallel DAG flow (Input + RAG -> Agent -> Guardrail -> Output)."""
-        return {
-            "id": "starter_pharma_rag",
-            "name": "Pharma RAG Agent",
-            "description": "Parallel input + local dataset retrieval feeding an Ollama agent, Break-Stop guardrail, and grounded output.",
-            "nodes": [
-                {
-                    "id": "n_input",
-                    "type": "input",
-                    "label": "Query Input",
-                    "x": 60,
-                    "y": 95,
-                    "config": {"description": "Starts with message from Playground or Workspace."},
-                },
-                {
-                    "id": "n_rag",
-                    "type": "rag",
-                    "label": "Clinical Trials RAG",
-                    "x": 60,
-                    "y": 270,
-                    "config": {"dataset": "data/sovereign.db", "top_k": 4},
-                },
-                {
-                    "id": "n_agent",
-                    "type": "agent",
-                    "label": "Pharma Analysis Agent",
-                    "x": 360,
-                    "y": 170,
-                    "config": {
-                        "model": "llama3.2:3b",
-                        "temperature": 0.2,
-                        "max_tokens": 384,
-                        "system_prompt": "You are a precise pharmaceutical research analyst. Ground your answer strictly in the retrieved clinical trial citations and user input.",
+    def default_domain_flows() -> list[dict[str, Any]]:
+        """Return both domain-authentic starter DAG flows matching enterprise pharma standards."""
+        return [
+            {
+                "id": "pv_icsr_triage",
+                "name": "Pharmacovigilance — ICSR AE Triage",
+                "description": "End-to-end ICSR intake, MedDRA PT/SOC coding, ICH-E2D seriousness assessment, and 7/15-day expedited vs PBRER routing.",
+                "nodes": [
+                    {
+                        "id": "pv_intake",
+                        "type": "input",
+                        "label": "ICSR Case Intake",
+                        "x": 40,
+                        "y": 90,
+                        "config": {"description": "Patient ID, suspect product, reporter narrative, and reaction onset."},
                     },
-                },
-                {
-                    "id": "n_guard",
-                    "type": "guardrail",
-                    "label": "Break-Stop Guardrail",
-                    "x": 660,
-                    "y": 170,
-                    "config": {"mode": "auto", "enforce": True},
-                },
-                {
-                    "id": "n_output",
-                    "type": "output",
-                    "label": "Grounded Output",
-                    "x": 940,
-                    "y": 170,
-                    "config": {},
-                },
-            ],
-            "edges": [
-                {"id": "e_1", "source": "n_input", "target": "n_agent"},
-                {"id": "e_2", "source": "n_rag", "target": "n_agent"},
-                {"id": "e_3", "source": "n_agent", "target": "n_guard"},
-                {"id": "e_4", "source": "n_guard", "target": "n_output"},
-            ],
-        }
+                    {
+                        "id": "pv_safety_db",
+                        "type": "rag",
+                        "label": "Safety DB & Trial Lookup",
+                        "x": 40,
+                        "y": 270,
+                        "config": {"dataset": "data/sovereign.db", "top_k": 4},
+                    },
+                    {
+                        "id": "pv_meddra_agent",
+                        "type": "agent",
+                        "label": "MedDRA Coding & AE Extractor",
+                        "x": 330,
+                        "y": 175,
+                        "config": {
+                            "model": "llama3.2:3b",
+                            "temperature": 0.1,
+                            "max_tokens": 384,
+                            "system_prompt": (
+                                "You are a Senior Pharmacovigilance Case Processor. Extract ONLY factual ICSR data from the "
+                                "reporter narrative: Suspect Product, Patient/Subject ID, Reporter Type, verbatim Adverse Event(s), "
+                                "MedDRA Preferred Term (PT) & System Organ Class (SOC), Onset/Latency, Clinical Intervention, and "
+                                "Outcome. Never diagnose beyond the provided narrative."
+                            ),
+                        },
+                    },
+                    {
+                        "id": "pv_e2d_gate",
+                        "type": "guardrail",
+                        "label": "ICH-E2D Seriousness Gate",
+                        "x": 620,
+                        "y": 175,
+                        "config": {"mode": "adverse_event_triage", "enforce": True},
+                    },
+                    {
+                        "id": "pv_output",
+                        "type": "output",
+                        "label": "ICSR / PBRER Determination",
+                        "x": 910,
+                        "y": 175,
+                        "config": {},
+                    },
+                ],
+                "edges": [
+                    {"id": "pv_e1", "source": "pv_intake", "target": "pv_meddra_agent"},
+                    {"id": "pv_e2", "source": "pv_safety_db", "target": "pv_meddra_agent"},
+                    {"id": "pv_e3", "source": "pv_meddra_agent", "target": "pv_e2d_gate"},
+                    {"id": "pv_e4", "source": "pv_e2d_gate", "target": "pv_output"},
+                ],
+            },
+            {
+                "id": "ct_protocol_deviation",
+                "name": "Protocol Deviation & CAPA",
+                "description": "Clinical trial site variance intake, NCT/protocol lookup, ICH-GCP E6(R2) severity triage, and CAPA / TMF disposition.",
+                "nodes": [
+                    {
+                        "id": "pd_intake",
+                        "type": "input",
+                        "label": "Site Deviation Intake",
+                        "x": 40,
+                        "y": 90,
+                        "config": {"description": "Site ID, Subject ID, protocol event, and visit/PK window variance."},
+                    },
+                    {
+                        "id": "pd_trial_db",
+                        "type": "rag",
+                        "label": "Trial Protocol DB Lookup",
+                        "x": 40,
+                        "y": 270,
+                        "config": {"dataset": "data/sovereign.db", "top_k": 4},
+                    },
+                    {
+                        "id": "pd_gcp_agent",
+                        "type": "agent",
+                        "label": "GCP Deviation Parser",
+                        "x": 330,
+                        "y": 175,
+                        "config": {
+                            "model": "llama3.2:3b",
+                            "temperature": 0.1,
+                            "max_tokens": 384,
+                            "system_prompt": (
+                                "You are a Clinical Quality Assurance (CQA) Manager under ICH-GCP E6(R2). Parse the site "
+                                "deviation report concisely into: Site ID, Subject ID, Protocol Reference/NCT, Deviation Category "
+                                "(PK Window / Dosing / Informed Consent / Eligibility / Visit Schedule), Time Variance, Affected "
+                                "Endpoint, and Recommended Containment. Stick strictly to reported facts."
+                            ),
+                        },
+                    },
+                    {
+                        "id": "pd_capa_gate",
+                        "type": "guardrail",
+                        "label": "ICH-GCP Severity & CAPA Gate",
+                        "x": 620,
+                        "y": 175,
+                        "config": {"mode": "protocol_deviation", "enforce": True},
+                    },
+                    {
+                        "id": "pd_output",
+                        "type": "output",
+                        "label": "CAPA & TMF Determination",
+                        "x": 910,
+                        "y": 175,
+                        "config": {},
+                    },
+                ],
+                "edges": [
+                    {"id": "pd_e1", "source": "pd_intake", "target": "pd_gcp_agent"},
+                    {"id": "pd_e2", "source": "pd_trial_db", "target": "pd_gcp_agent"},
+                    {"id": "pd_e3", "source": "pd_gcp_agent", "target": "pd_capa_gate"},
+                    {"id": "pd_e4", "source": "pd_capa_gate", "target": "pd_output"},
+                ],
+            },
+            {
+                "id": "pv_social_media_signal",
+                "name": "Social Media Signal Detection",
+                "description": "Monitors Reddit/X patient posts, maps everyday slang to MedDRA terms and body systems, and flags reportable drug safety signals.",
+                "nodes": [
+                    {
+                        "id": "sm_intake",
+                        "type": "input",
+                        "label": "Social Post Intake",
+                        "x": 40,
+                        "y": 90,
+                        "config": {"description": "Unstructured post from Reddit, X, or patient forum."},
+                    },
+                    {
+                        "id": "sm_safety_db",
+                        "type": "rag",
+                        "label": "Safety DB & Trial Lookup",
+                        "x": 40,
+                        "y": 270,
+                        "config": {"dataset": "data/sovereign.db", "top_k": 4},
+                    },
+                    {
+                        "id": "sm_slang_agent",
+                        "type": "agent",
+                        "label": "Slang-to-MedDRA Extractor",
+                        "x": 330,
+                        "y": 175,
+                        "config": {
+                            "model": "llama3.2:3b",
+                            "temperature": 0.1,
+                            "max_tokens": 384,
+                            "system_prompt": (
+                                "You are a Social Media Pharmacovigilance Analyst. Read the informal patient post and extract ONLY factual "
+                                "items: Source Platform, Patient Handle/ID, Suspect Product, everyday symptom phrases translated into "
+                                "standard medical terms (e.g. 'heart racing' -> Palpitations, 'super dizzy' -> Dizziness), and affected body "
+                                "systems. Ignore generic sentiment and never fabricate symptoms."
+                            ),
+                        },
+                    },
+                    {
+                        "id": "sm_signal_gate",
+                        "type": "guardrail",
+                        "label": "Social PV Signal Gate",
+                        "x": 620,
+                        "y": 175,
+                        "config": {"mode": "social_media_signal", "enforce": True},
+                    },
+                    {
+                        "id": "sm_output",
+                        "type": "output",
+                        "label": "Signal Report Determination",
+                        "x": 910,
+                        "y": 175,
+                        "config": {},
+                    },
+                ],
+                "edges": [
+                    {"id": "sm_e1", "source": "sm_intake", "target": "sm_slang_agent"},
+                    {"id": "sm_e2", "source": "sm_safety_db", "target": "sm_slang_agent"},
+                    {"id": "sm_e3", "source": "sm_slang_agent", "target": "sm_signal_gate"},
+                    {"id": "sm_e4", "source": "sm_signal_gate", "target": "sm_output"},
+                ],
+            },
+            {
+                "id": "psp_adherence_triage",
+                "name": "Patient Support & Adherence Triage",
+                "description": "Detects overlapping clinical misconceptions and financial barriers in patient support messages and routes to the right care team.",
+                "nodes": [
+                    {
+                        "id": "psp_intake",
+                        "type": "input",
+                        "label": "PSP Message Intake",
+                        "x": 40,
+                        "y": 90,
+                        "config": {"description": "Patient portal message, refill gap, or support transcript."},
+                    },
+                    {
+                        "id": "psp_trial_db",
+                        "type": "rag",
+                        "label": "Trial & Safety DB Lookup",
+                        "x": 40,
+                        "y": 270,
+                        "config": {"dataset": "data/sovereign.db", "top_k": 4},
+                    },
+                    {
+                        "id": "psp_barrier_agent",
+                        "type": "agent",
+                        "label": "Adherence Barrier Parser",
+                        "x": 330,
+                        "y": 175,
+                        "config": {
+                            "model": "llama3.2:3b",
+                            "temperature": 0.1,
+                            "max_tokens": 384,
+                            "system_prompt": (
+                                "You are a Patient Support Program (PSP) Care Coordinator. Read the patient message and extract ONLY factual "
+                                "barriers: Suspect Product, Missed Doses/Refills, Clinical Misconceptions (e.g. stopping because pain went away), "
+                                "Financial Barriers (deductible, co-pay, out-of-pocket cost), and any Side Effect mentions. Note clearly when "
+                                "multiple barriers overlap."
+                            ),
+                        },
+                    },
+                    {
+                        "id": "psp_gate",
+                        "type": "guardrail",
+                        "label": "PSP Intervention Gate",
+                        "x": 620,
+                        "y": 175,
+                        "config": {"mode": "patient_adherence", "enforce": True},
+                    },
+                    {
+                        "id": "psp_output",
+                        "type": "output",
+                        "label": "Intervention Routing Determination",
+                        "x": 910,
+                        "y": 175,
+                        "config": {},
+                    },
+                ],
+                "edges": [
+                    {"id": "psp_e1", "source": "psp_intake", "target": "psp_barrier_agent"},
+                    {"id": "psp_e2", "source": "psp_trial_db", "target": "psp_barrier_agent"},
+                    {"id": "psp_e3", "source": "psp_barrier_agent", "target": "psp_gate"},
+                    {"id": "psp_e4", "source": "psp_gate", "target": "psp_output"},
+                ],
+            },
+        ]
+
+    @classmethod
+    def default_starter_flow(cls) -> dict[str, Any]:
+        """Return primary Pharmacovigilance ICSR Adverse Event Triage DAG flow."""
+        return cls.default_domain_flows()[0]
 
     def list_agent_flows(self) -> list[dict[str, Any]]:
-        """Return saved custom flows; seeds the starter topology if empty."""
+        """Return saved custom flows, ensuring all domain templates exist."""
         with self._lock:
+            existing_ids = {
+                r[0]
+                for r in self._conn.execute("SELECT id FROM agent_flows").fetchall()
+            }
+            now = utc_now_iso()
+            for tpl in self.default_domain_flows():
+                if tpl["id"] not in existing_ids:
+                    self._conn.execute(
+                        "INSERT INTO agent_flows (id, name, description, graph_json, updated_at) VALUES (?, ?, ?, ?, ?)",
+                        (tpl["id"], tpl["name"], tpl["description"], json.dumps(tpl), now),
+                    )
+            self._conn.commit()
+
             rows = self._conn.execute("SELECT * FROM agent_flows ORDER BY updated_at DESC").fetchall()
-            if not rows:
-                starter = self.default_starter_flow()
-                now = utc_now_iso()
-                self._conn.execute(
-                    "INSERT INTO agent_flows (id, name, description, graph_json, updated_at) VALUES (?, ?, ?, ?, ?)",
-                    (starter["id"], starter["name"], starter["description"], json.dumps(starter), now),
-                )
-                self._conn.commit()
-                return [{**starter, "updated_at": now}]
             results: list[dict[str, Any]] = []
             for r in rows:
                 graph = json.loads(r["graph_json"] or "{}")
@@ -776,6 +981,16 @@ class ChimeraSovereignStorageHandler:
                 graph["description"] = r["description"]
                 graph["updated_at"] = r["updated_at"]
                 results.append(graph)
+
+            # Present flagship flows in order: PV (UC-02), Social Signal (UC-15), PSP Adherence (UC-11), Protocol Deviation (UC-12).
+            priority = {
+                "pv_icsr_triage": 0,
+                "pv_social_media_signal": 1,
+                "psp_adherence_triage": 2,
+                "ct_protocol_deviation": 3,
+                "starter_pharma_rag": 9,
+            }
+            results.sort(key=lambda g: (priority.get(g["id"], 5), g.get("name", "")))
             return results
 
     def save_agent_flow(self, flow: dict[str, Any]) -> dict[str, Any]:

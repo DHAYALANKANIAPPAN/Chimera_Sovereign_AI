@@ -100,7 +100,7 @@ class ChimeraContinuityReckoner:
                 "dependency_id": "",
                 "name": "Ollama Local Daemon",
                 "used_by": "Model Gateway & AI Workspace",
-                "issue": "Daemon unreachable at 127.0.0.1:11434",
+                "issue": "Model runtime unreachable",
             })
         if not wal_ok:
             gaps.append({
